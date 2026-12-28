@@ -1,0 +1,44 @@
+www.teon.io {
+    redir https://teon.io{uri} permanent
+}
+
+teon.io {
+    encode zstd gzip
+
+    route {
+    @private path /trade/v1/admin/* /api/genesis/* /api/wallet/create /api/network/*
+    respond @private 404
+
+    handle /trade/* {
+        reverse_proxy 127.0.0.1:8090
+    }
+
+    handle /api/* {
+        reverse_proxy 127.0.0.1:8080
+    }
+
+    handle /health/* {
+        reverse_proxy 127.0.0.1:8080
+    }
+
+    handle /exchange/* {
+        reverse_proxy 127.0.0.1:8080
+    }
+
+    handle {
+        root * /var/www/teon
+        file_server
+    }
+    }
+
+    header {
+        Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; upgrade-insecure-requests"
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy strict-origin-when-cross-origin
+        Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+        Cross-Origin-Opener-Policy same-origin
+        Cross-Origin-Resource-Policy same-origin
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    }
+}

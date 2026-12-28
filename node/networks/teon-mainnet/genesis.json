@@ -1,0 +1,56 @@
+{
+  "genesis_time": "2026-10-21T21:06:23.532833Z",
+  "chain_id": "teon-mainnet",
+  "initial_height": "1",
+  "consensus_params": {
+    "block": {
+      "max_bytes": "22020096",
+      "max_gas": "-1"
+    },
+    "evidence": {
+      "max_age_num_blocks": "100000",
+      "max_age_duration": "172800000000000",
+      "max_bytes": "1048576"
+    },
+    "validator": {
+      "pub_key_types": [
+        "ed25519"
+      ]
+    },
+    "version": {
+      "app": "0"
+    },
+    "abci": {
+      "vote_extensions_enable_height": "0"
+    },
+    "authority": {
+      "authority": ""
+    }
+  },
+  "validators": [
+    {
+      "address": "95E9BE22FE10EFE83AFC591EFB250054D042D3F8",
+      "pub_key": {
+        "type": "tendermint/PubKeyEd25519",
+        "value": "ZGo/ofpaQTrn2z7WoN1ncLZqT3KGc6j2oKtwuNuG104="
+      },
+      "power": "10",
+      "name": "validator-1"
+    },
+    {
+      "address": "AAC6958D3085AC12D9B45AF8B3CD7C5222D4CB49",
+      "pub_key": {
+        "type": "tendermint/PubKeyEd25519",
+        "value": "WvQm6q7Dfq+Y3EHY+EoYBzRPnJCjCTyoVSA4gOdiezI="
+      },
+      "power": "10",
+      "name": "validator-2"
+    }
+  ],
+  "app_hash": "",
+  "app_state": {
+    "version": 1,
+    "treasury_address": "a349ef5fca8d365a95c395c4a5af1e138957caea1e79f3a59da04653d090d6d17d21782b34fc7b000b8a8fd907b98a718386d611153c4c34c1d9a32223311577",
+    "bootstrap": true
+  }
+}

@@ -1,0 +1,56 @@
+name: TEON CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: teon-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: node
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: node/go.mod
+          cache-dependency-path: node/go.sum
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Unit and integration tests
+        run: go test ./...
+
+      - name: Static analysis
+        run: go vet ./...
+
+      - name: Race detector
+        run: go test -race ./...
+
+      - name: Web Wallet checks
+        run: make web-test
+
+      - name: Known-vulnerability scan
+        run: |
+          GOTOOLCHAIN="$(go env GOVERSION)" go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+          govulncheck ./...
+          govulncheck github.com/cometbft/cometbft/cmd/cometbft
+
+      - name: Validator failover and full-node catch-up
+        run: make test-bft-four-node

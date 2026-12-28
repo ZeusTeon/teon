@@ -1,0 +1,36 @@
+[Unit]
+Description=TEON ABCI application and HTTP API
+After=network-online.target
+Wants=network-online.target
+Wants=teon-consensus.service
+
+[Service]
+Type=simple
+User=teon
+Group=teon
+WorkingDirectory=/opt/teon-node
+EnvironmentFile=/opt/teon-node/.env
+ExecStart=/opt/teon-node/scripts/start-server.sh
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6
+ReadWritePaths=/opt/teon-node/data
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

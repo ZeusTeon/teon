@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' http: https:; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+    >
+    <title data-i18n="app.title">TEON Wallet</title>
+    <link rel="stylesheet" href="./styles.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <canvas id="networkCanvas" class="network-visual" width="320" height="180" aria-hidden="true"></canvas>
+        <div class="brand-block">
+          <span class="brand-mark">TEON</span>
+          <span class="brand-subtitle">The Extensible Open Network</span>
+        </div>
+
+        <div class="language-control">
+          <label for="languageSelect" data-i18n="common.language">Language</label>
+          <select id="languageSelect" name="languageSelect" autocomplete="off">
+            <option value="en">English</option>
+            <option value="ru">Русский</option>
+            <option value="es">Español</option>
+            <option value="zh">简体中文</option>
+            <option value="hi">हिन्दी</option>
+            <option value="ar">العربية</option>
+            <option value="pt">Português</option>
+            <option value="fr">Français</option>
+            <option value="de">Deutsch</option>
+            <option value="ja">日本語</option>
+            <option value="ko">한국어</option>
+            <option value="tr">Türkçe</option>
+            <option value="id">Bahasa Indonesia</option>
+            <option value="it">Italiano</option>
+            <option value="uk">Українська</option>
+            <option value="pl">Polski</option>
+          </select>
+        </div>
+
+        <div class="theme-control">
+          <span data-i18n="theme.label">Theme</span>
+          <div class="segmented-control" role="group" aria-label="Theme" data-i18n-aria-label="theme.label">
+            <button type="button" data-theme-option="dark" data-i18n="theme.dark">Dark</button>
+            <button type="button" data-theme-option="light" data-i18n="theme.light">Light</button>
+          </div>
+        </div>
+
+        <form id="nodeForm" class="node-form">
+          <label for="nodeUrl" data-i18n="node.address">Node address</label>
+          <div class="inline-control">
+            <input id="nodeUrl" name="nodeUrl" type="url" autocomplete="url">
+            <button type="submit" data-i18n="node.connect">Connect</button>
+          </div>
+        </form>
+
+        <div class="connection-line">
+          <span id="connectionDot" class="connection-dot"></span>
+          <strong id="connectionText" data-i18n="node.disconnected">Disconnected</strong>
+        </div>
+
+        <div class="status-grid">
+          <div>
+            <span data-i18n="common.network">Network</span>
+            <strong id="networkId">offline</strong>
+          </div>
+          <div>
+            <span data-i18n="network.height">Height</span>
+            <strong id="chainHeight">0</strong>
+          </div>
+          <div>
+            <span data-i18n="token.issuance">Issuance</span>
+            <strong id="tokenFee">-</strong>
+          </div>
+        </div>
+
+        <div class="wallet-summary">
+          <span data-i18n="common.wallet">Wallet</span>
+          <strong id="walletName" data-i18n="wallet.notSelected">not selected</strong>
+          <code id="walletAddress">-</code>
+          <div class="summary-actions">
+            <button id="copyAddressBtn" type="button" data-i18n="common.copy">Copy</button>
+            <button id="refreshBtn" type="button" data-i18n="common.refresh">Refresh</button>
+            <button id="lockWalletBtn" class="secondary-button" type="button" data-i18n="wallet.lock">Lock</button>
+          </div>
+        </div>
+      </aside>
+
+      <main class="workspace">
+        <header class="topbar">
+          <nav class="tabs" aria-label="Wallet sections" data-i18n-aria-label="nav.label">
+            <button class="tab is-active" type="button" data-tab="wallet" data-i18n="nav.overview">Overview</button>
+            <button class="tab" type="button" data-tab="send" data-i18n="nav.send">Send</button>
+            <button class="tab" type="button" data-tab="tokens" data-i18n="nav.tokens">Tokens</button>
+            <button class="tab" type="button" data-tab="trade" data-i18n="nav.trade">Trade</button>
+            <button class="tab" type="button" data-tab="network" data-i18n="common.network">Network</button>
+          </nav>
+          <div id="toast" class="toast" role="status" aria-live="polite" data-i18n="common.ready">Ready</div>
+        </header>
+
+        <section id="wallet" class="panel is-active">
+          <div class="section-head">
+            <div>
+              <h1 data-i18n="common.wallet">Wallet</h1>
+              <p data-i18n="wallet.securityDescription">The key is encrypted in this browser. The node never receives it.</p>
+            </div>
+            <button id="exportWalletBtn" class="secondary-button" type="button" data-i18n="wallet.backup">Backup</button>
+          </div>
+
+          <div id="securityNotice" class="security-notice is-hidden">
+            <strong data-i18n="wallet.legacyTitle">The old key is stored without encryption.</strong>
+            <span data-i18n="wallet.legacyDescription">Set a password to move it into protected storage.</span>
+            <div class="inline-control">
+              <input id="migrationPassword" type="password" minlength="10" placeholder="New password" data-i18n-placeholder="wallet.newPassword">
+              <button id="protectWalletBtn" type="button" data-i18n="wallet.encrypt">Encrypt</button>
+            </div>
+          </div>
+
+          <div class="wallet-grid">
+            <form id="createWalletForm" class="surface">
+              <h2 data-i18n="wallet.new">New wallet</h2>
+              <label for="walletInputName" data-i18n="common.name">Name</label>
+              <input id="walletInputName" name="walletInputName" type="text" placeholder="Main" data-i18n-placeholder="wallet.mainName" autocomplete="off" maxlength="48">
+              <label for="walletPassword" data-i18n="common.password">Password</label>
+              <input id="walletPassword" name="walletPassword" type="password" minlength="10" autocomplete="new-password">
+              <label for="walletPasswordConfirm" data-i18n="wallet.repeatPassword">Repeat password</label>
+              <input id="walletPasswordConfirm" name="walletPasswordConfirm" type="password" minlength="10" autocomplete="new-password">
+              <button type="submit" data-i18n="wallet.create">Create wallet</button>
+            </form>
+
+            <form id="unlockWalletForm" class="surface is-hidden">
+              <h2 data-i18n="wallet.unlock">Unlock</h2>
+              <p id="lockedWalletName" data-i18n="wallet.encrypted">Encrypted wallet</p>
+              <label for="unlockPassword" data-i18n="common.password">Password</label>
+              <input id="unlockPassword" name="unlockPassword" type="password" autocomplete="current-password">
+              <button type="submit" data-i18n="wallet.unlock">Unlock</button>
+            </form>
+
+            <form id="importWalletForm" class="surface">
+              <h2 data-i18n="wallet.import">Import</h2>
+              <label for="walletFile" data-i18n="wallet.file">Wallet file</label>
+              <input id="walletFile" name="walletFile" type="file" accept="application/json,.json">
+              <label for="walletJson" data-i18n="wallet.orJson">Or JSON</label>
+              <textarea id="walletJson" name="walletJson" rows="4" placeholder='{"public_key":"...","private_key":"..."}'></textarea>
+              <label for="importPassword" data-i18n="wallet.storagePassword">Password for browser storage</label>
+              <input id="importPassword" name="importPassword" type="password" minlength="10" autocomplete="new-password">
+              <button type="submit" data-i18n="wallet.importAction">Import wallet</button>
+            </form>
+
+            <div class="surface balance-surface">
+              <h2 data-i18n="common.balance">Balance</h2>
+              <div class="balance-number"><span id="balanceTeon">0</span> <small>TEON</small></div>
+              <dl class="balance-meta">
+                <div>
+                  <dt data-i18n="common.available">Available</dt>
+                  <dd id="availableTeon">0 TEON</dd>
+                </div>
+                <div>
+                  <dt data-i18n="wallet.atomicUnits">Atomic units</dt>
+                  <dd id="balanceUnits">0</dd>
+                </div>
+              </dl>
+            </div>
+          </div>
+
+          <div class="surface">
+            <div class="surface-head">
+              <h2 data-i18n="history.recent">Recent activity</h2>
+              <button id="reloadHistoryBtn" class="secondary-button compact-button" type="button" data-i18n="common.refresh">Refresh</button>
+            </div>
+            <div id="historyList" class="history-list">
+              <p class="empty-state" data-i18n="history.empty">No activity yet</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="send" class="panel">
+          <div class="section-head">
+            <div>
+              <h1 data-i18n="send.title">Send TEON</h1>
+              <p data-i18n="send.zeroFee">Transfer fee: 0 TEON.</p>
+            </div>
+          </div>
+
+          <form id="sendTeonForm" class="surface transaction-form">
+            <label for="sendTo" data-i18n="transaction.recipient">Recipient address</label>
+            <input id="sendTo" name="sendTo" type="text" autocomplete="off" spellcheck="false" maxlength="128">
+            <label for="sendAmount" data-i18n="common.amount">Amount</label>
+            <input id="sendAmount" name="sendAmount" type="text" inputmode="decimal" placeholder="10.5">
+            <label for="sendMemo" data-i18n="trade.memo">Memo or destination tag, if required</label>
+            <input id="sendMemo" name="sendMemo" type="text" autocomplete="off" spellcheck="false" maxlength="64">
+            <div class="fee-line"><span data-i18n="transaction.networkFee">Network fee</span>: <strong>0 TEON</strong></div>
+            <button type="submit" data-i18n="send.review">Review and send</button>
+          </form>
+
+          <div class="surface receipt-surface">
+            <h2 data-i18n="transaction.last">Latest transaction</h2>
+            <div id="lastReceipt" class="receipt empty-state" data-i18n="transaction.noneSession">No transactions in this session yet</div>
+          </div>
+        </section>
+
+        <section id="tokens" class="panel">
+          <div class="section-head">
+            <div>
+              <h1 data-i18n="nav.tokens">Tokens</h1>
+              <p data-i18n="token.fixedSupply">Fixed supply with no additional minting.</p>
+            </div>
+            <button id="reloadTokensBtn" class="secondary-button" type="button" data-i18n="common.refresh">Refresh</button>
+          </div>
+
+          <div class="token-layout">
+            <form id="createTokenForm" class="surface">
+              <h2 data-i18n="token.create">Create token</h2>
+              <label for="tokenName" data-i18n="common.name">Name</label>
+              <input id="tokenName" name="tokenName" type="text" placeholder="Example Dollar" autocomplete="off" maxlength="64">
+              <label for="tokenSymbol" data-i18n="token.symbol">Symbol</label>
+              <input id="tokenSymbol" name="tokenSymbol" type="text" placeholder="EXD" autocomplete="off" maxlength="12">
+              <div class="two-columns">
+                <label>
+                  <span data-i18n="token.decimals">Decimal places</span>
+                  <input id="tokenDecimals" name="tokenDecimals" type="number" min="0" max="18" value="8">
+                </label>
+                <label>
+                  <span data-i18n="token.totalSupply">Total supply</span>
+                  <input id="tokenSupply" name="tokenSupply" type="text" inputmode="decimal" placeholder="1000000">
+                </label>
+              </div>
+              <div class="fee-line"><span data-i18n="token.creationCost">Creation cost</span>: <strong id="createTokenFee">-</strong></div>
+              <button type="submit" data-i18n="token.reviewCreation">Review creation</button>
+            </form>
+
+            <form id="sendTokenForm" class="surface">
+              <h2 data-i18n="token.transfer">Transfer token</h2>
+              <label for="tokenSelect" data-i18n="common.token">Token</label>
+              <select id="tokenSelect" name="tokenSelect"></select>
+              <label for="sendTokenTo" data-i18n="transaction.recipient">Recipient address</label>
+              <input id="sendTokenTo" name="sendTokenTo" type="text" autocomplete="off" spellcheck="false" maxlength="128">
+              <label for="sendTokenAmount" data-i18n="common.amount">Amount</label>
+              <input id="sendTokenAmount" name="sendTokenAmount" type="text" inputmode="decimal" placeholder="100">
+              <label for="sendTokenMemo" data-i18n="trade.memo">Memo or destination tag, if required</label>
+              <input id="sendTokenMemo" name="sendTokenMemo" type="text" autocomplete="off" spellcheck="false" maxlength="64">
+              <div class="fee-line"><span data-i18n="common.available">Available</span>: <strong id="selectedTokenBalance">0</strong></div>
+              <button type="submit" data-i18n="token.reviewTransfer">Review and transfer</button>
+            </form>
+          </div>
+
+          <div id="tokenList" class="token-list"></div>
+        </section>
+
+        <section id="trade" class="panel">
+          <div class="section-head">
+            <div>
+              <h1 data-i18n="trade.title">Buy and sell TEON</h1>
+              <p data-i18n="trade.description">Pay with supported crypto or receive it to your chosen wallet and network.</p>
+            </div>
+            <span id="tradeAvailability" class="service-status" data-i18n="trade.checking">Checking service</span>
+          </div>
+
+          <div id="tradeUnavailable" class="security-notice is-hidden">
+            <strong data-i18n="trade.unavailable">Trading is not available on this deployment.</strong>
+            <span data-i18n="trade.unavailableDescription">Your wallet and direct TEON transfers continue to work normally.</span>
+          </div>
+
+          <div class="trade-layout">
+            <form id="tradeForm" class="surface trade-form">
+              <div class="segmented-control trade-side-control" role="group" aria-label="Trade direction" data-i18n-aria-label="trade.direction">
+                <button class="is-active" type="button" data-trade-side="buy" data-i18n="trade.buy">Buy TEON</button>
+                <button type="button" data-trade-side="sell" data-i18n="trade.sell">Sell TEON</button>
+              </div>
+
+              <label for="tradeAmount" data-i18n="trade.amount">TEON amount</label>
+              <input id="tradeAmount" name="tradeAmount" type="text" inputmode="decimal" placeholder="1000" autocomplete="off">
+
+              <label for="tradeRail" data-i18n="trade.assetNetwork">Asset and network</label>
+              <select id="tradeRail" name="tradeRail"></select>
+
+              <label id="tradeReceiveLabel" for="tradeTeonAddress">
+                <span data-i18n="trade.receiveAddress">TEON receiving address</span>
+                <input id="tradeTeonAddress" name="tradeTeonAddress" type="text" autocomplete="off" spellcheck="false" maxlength="128">
+              </label>
+
+              <div id="tradePayoutField" class="trade-payout-field is-hidden">
+                <label for="tradePayoutAddress" data-i18n="trade.payoutAddress">Crypto payout address</label>
+                <div class="inline-control">
+                  <input id="tradePayoutAddress" name="tradePayoutAddress" type="text" autocomplete="off" spellcheck="false" maxlength="256">
+                  <button id="connectPayoutWalletBtn" class="secondary-button is-hidden" type="button" data-i18n="trade.connectWallet">Connect wallet</button>
+                </div>
+                <p id="tradePayoutHint" class="trade-wallet-hint"></p>
+              </div>
+
+              <label id="tradeMemoLabel" class="is-hidden" for="tradePayoutMemo">
+                <span data-i18n="trade.memo">Memo or destination tag, if required</span>
+                <input id="tradePayoutMemo" name="tradePayoutMemo" type="text" autocomplete="off" spellcheck="false" maxlength="128">
+                <span id="tradeXrpTagHint" class="trade-wallet-hint is-hidden" data-i18n="trade.xrpTagHint">For an exchange XRP wallet, enter its destination tag exactly as provided.</span>
+              </label>
+
+              <dl class="trade-quote">
+                <div>
+                  <dt data-i18n="trade.price">Reference price</dt>
+                  <dd id="tradePrice">-</dd>
+                </div>
+                <div>
+                  <dt data-i18n="trade.quote">Estimated total</dt>
+                  <dd id="tradeQuote">-</dd>
+                </div>
+				<div id="tradeInventoryRow">
+				  <dt data-i18n="trade.remaining">Available to buy</dt>
+				  <dd id="tradeInventory">-</dd>
+				</div>
+              </dl>
+
+              <p id="tradeNotice" class="trade-notice" data-i18n="trade.buyNotice">Payment is handled by the configured crypto payment provider. TEON is released only after confirmed payment.</p>
+              <button id="createTradeOrderBtn" type="submit" data-i18n="trade.createBuy">Continue to payment</button>
+            </form>
+
+            <section class="surface trade-order" aria-live="polite">
+              <div class="surface-head">
+                <h2 data-i18n="trade.order">Current order</h2>
+                <button id="refreshTradeOrderBtn" class="secondary-button compact-button" type="button" data-i18n="common.refresh">Refresh</button>
+              </div>
+              <div id="tradeOrderDetails" class="empty-state" data-i18n="trade.noOrder">No active order</div>
+              <div class="trade-order-actions">
+                <button id="openTradeCheckoutBtn" class="is-hidden" type="button" data-i18n="trade.openPayment">Open payment</button>
+                <button id="sendTradeTeonBtn" class="is-hidden" type="button" data-i18n="trade.sendTeon">Send TEON to settlement</button>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <section id="network" class="panel">
+          <div class="section-head">
+            <div>
+              <h1 data-i18n="common.network">Network</h1>
+              <p data-i18n="network.description">Connected node status and protocol parameters.</p>
+            </div>
+          </div>
+
+          <div id="networkDetails" class="network-details"></div>
+        </section>
+      </main>
+    </div>
+
+    <dialog id="confirmDialog" class="confirm-dialog">
+      <form method="dialog">
+        <h2 id="confirmTitle" data-i18n="common.confirmation">Confirmation</h2>
+        <dl id="confirmDetails" class="confirm-details"></dl>
+        <div class="dialog-actions">
+          <button value="cancel" class="secondary-button" data-i18n="common.cancel">Cancel</button>
+          <button value="confirm" data-i18n="common.sign">Sign</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script src="./i18n.js"></script>
+    <script src="./app.js"></script>
+  </body>
+</html>

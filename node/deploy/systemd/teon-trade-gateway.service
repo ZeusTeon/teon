@@ -1,0 +1,35 @@
+[Unit]
+Description=TEON optional crypto trade gateway
+After=network-online.target teon-node.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=teon
+Group=teon
+WorkingDirectory=/opt/teon-node
+Environment=TEON_TRADE_ENV_FILE=/opt/teon-node/.env.trade
+ExecStart=/opt/teon-node/bin/teon-trade-gateway
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6
+ReadWritePaths=/opt/teon-node/data/trade
+LimitNOFILE=16384
+
+[Install]
+WantedBy=multi-user.target

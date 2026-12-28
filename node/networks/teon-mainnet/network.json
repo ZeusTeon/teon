@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "network_id": "teon-mainnet",
+  "genesis_file": "genesis.json",
+  "genesis_sha256": "8cd301f74dba843ea10ae47927655c259c12893a75e15506b335317a3d4c6bed",
+  "peers": [
+    "38725b88d15c0dfc5a82a6741a512c500a4a925e@31.77.158.241:26656",
+    "b7e8e834f6900a7d4996437fbee352d91dc26885@31.76.80.81:26656"
+  ]
+}

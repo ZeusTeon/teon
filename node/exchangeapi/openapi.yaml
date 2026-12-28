@@ -1,0 +1,603 @@
+openapi: 3.1.0
+info:
+  title: TEON Exchange Integration API
+  version: 1.0.0
+  description: |
+    Stable deposit and withdrawal integration API for TEON. All monetary
+    values are base-10 integer strings in atomic units. One TEON equals
+    100000000 atomic units. Private keys never belong in API requests.
+servers:
+  - url: https://node.example.com
+tags:
+  - name: Network
+  - name: Accounts
+  - name: Ledger
+paths:
+  /exchange/v1/network:
+    get:
+      tags: [Network]
+      operationId: getNetwork
+      summary: Read network and finality metadata
+      responses:
+        "200":
+          description: Network metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Network"
+  /exchange/v1/assets:
+    get:
+      tags: [Network]
+      operationId: listAssets
+      summary: List the native asset and fixed-supply user tokens
+      responses:
+        "200":
+          description: Asset registry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Assets"
+  /exchange/v1/addresses/validate:
+    post:
+      tags: [Accounts]
+      operationId: validateAddress
+      summary: Validate a canonical TEON address
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [address]
+              properties:
+                address:
+                  $ref: "#/components/schemas/Address"
+      responses:
+        "200":
+          description: Validation result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AddressValidation"
+        "400":
+          $ref: "#/components/responses/Error"
+  /exchange/v1/accounts/{address}:
+    get:
+      tags: [Accounts]
+      operationId: getAccount
+      summary: Read exact balance and next outgoing nonce
+      parameters:
+        - name: address
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/Address"
+        - name: asset_id
+          in: query
+          required: false
+          description: TEON for the native asset, or a 64-character token id.
+          schema:
+            type: string
+            default: TEON
+      responses:
+        "200":
+          description: Account state at chain_height
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Account"
+        "400":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /exchange/v1/events:
+    get:
+      tags: [Ledger]
+      operationId: listEvents
+      summary: Read globally ordered committed ledger events
+      description: |
+        Start without cursor. Process the returned events transactionally, then
+        persist next_cursor in the same database commit. Pass that cursor on the
+        next request. Event ids are idempotency keys. Credit only events whose
+        final field is true and whose destination belongs to the exchange.
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque next_cursor from the previous response.
+          schema:
+            type: string
+            maxLength: 128
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 100
+      responses:
+        "200":
+          description: Ordered event page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventPage"
+        "400":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /exchange/v1/transactions/{transaction_id}:
+    get:
+      tags: [Ledger]
+      operationId: getTransaction
+      summary: Read pending, confirmed, or final transaction status
+      parameters:
+        - name: transaction_id
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/Hash"
+      responses:
+        "200":
+          description: Transaction status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransactionStatus"
+        "400":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /exchange/v1/transactions/broadcast:
+    post:
+      tags: [Ledger]
+      operationId: broadcastTransaction
+      summary: Broadcast an externally signed transfer
+      description: |
+        The node accepts native transfers and token_transfer transactions.
+        Signing must happen in the exchange custody boundary. Never send a
+        private key, seed, or unsigned withdrawal instruction to this endpoint.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [transaction]
+              properties:
+                transaction:
+                  $ref: "#/components/schemas/BroadcastTransaction"
+      responses:
+        "202":
+          description: Transaction accepted for consensus
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BroadcastResult"
+        "400":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+components:
+  responses:
+    Error:
+      description: Structured API error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    AtomicUnits:
+      type: string
+      pattern: "^(0|[1-9][0-9]*)$"
+      maxLength: 78
+      examples: ["100000000"]
+    Address:
+      type: string
+      pattern: "^[0-9a-f]{128}$"
+      description: Lowercase hexadecimal P-256 X and Y coordinates.
+    Hash:
+      type: string
+      pattern: "^[0-9a-f]{64}$"
+    Signature:
+      type: string
+      pattern: "^[0-9a-f]{128}$"
+      description: Fixed-width P-256 ECDSA r || s signature.
+    AddressOrSystem:
+      oneOf:
+        - $ref: "#/components/schemas/Address"
+        - const: SYSTEM
+    SignatureOrSystem:
+      oneOf:
+        - $ref: "#/components/schemas/Signature"
+        - const: SYSTEM
+    Memo:
+      type: string
+      pattern: "^[A-Za-z0-9._:-]{1,64}$"
+      maxLength: 64
+      description: Optional signed routing tag. Token-creation transactions cannot use it.
+    TransactionTimestamp:
+      type: string
+      pattern: "^(0|[1-9][0-9]{0,18})$"
+      description: Exact signed integer timestamp transported as a string.
+    PositiveTransactionTimestamp:
+      type: string
+      pattern: "^[1-9][0-9]{0,18}$"
+      description: Exact positive signed integer timestamp transported as a string.
+    Asset:
+      type: object
+      additionalProperties: false
+      required: [type, id, name, symbol, decimals, total_supply_units]
+      properties:
+        type:
+          type: string
+          enum: [native, token]
+        id:
+          type: string
+        name:
+          type: string
+        symbol:
+          type: string
+        decimals:
+          type: integer
+          minimum: 0
+          maximum: 18
+        total_supply_units:
+          $ref: "#/components/schemas/AtomicUnits"
+    Network:
+      type: object
+      additionalProperties: false
+      required:
+        - api_version
+        - node_version
+        - network_id
+        - chain_height
+        - genesis_hash
+        - tip_hash
+        - consensus
+        - node_ready
+        - integration_api_ready
+        - exchange_ready
+        - finality_model
+        - required_confirmations
+        - transfer_fee_units
+        - native_asset
+      properties:
+        api_version:
+          const: 1.0.0
+        node_version:
+          type: string
+        network_id:
+          type: string
+        chain_height:
+          type: integer
+          format: int64
+        genesis_hash:
+          $ref: "#/components/schemas/Hash"
+        tip_hash:
+          $ref: "#/components/schemas/Hash"
+        consensus:
+          type: string
+        node_ready:
+          type: boolean
+        integration_api_ready:
+          type: boolean
+        exchange_ready:
+          type: boolean
+          description: Remains false until the external production gates are complete.
+        finality_model:
+          type: string
+          enum: [cometbft_commit, legacy_confirmations]
+        required_confirmations:
+          type: integer
+          format: int64
+          minimum: 0
+        transfer_fee_units:
+          $ref: "#/components/schemas/AtomicUnits"
+        native_asset:
+          $ref: "#/components/schemas/Asset"
+    Assets:
+      type: object
+      additionalProperties: false
+      required: [api_version, network_id, assets]
+      properties:
+        api_version:
+          const: 1.0.0
+        network_id:
+          type: string
+        assets:
+          type: array
+          items:
+            $ref: "#/components/schemas/Asset"
+    AddressValidation:
+      type: object
+      additionalProperties: false
+      required: [network_id, address, valid]
+      properties:
+        network_id:
+          type: string
+        address:
+          type: string
+        valid:
+          type: boolean
+        reason:
+          type: string
+    Account:
+      type: object
+      additionalProperties: false
+      required:
+        - network_id
+        - chain_height
+        - address
+        - asset
+        - balance_units
+        - available_balance_units
+        - next_nonce
+      properties:
+        network_id:
+          type: string
+        chain_height:
+          type: integer
+          format: int64
+        address:
+          $ref: "#/components/schemas/Address"
+        asset:
+          $ref: "#/components/schemas/Asset"
+        balance_units:
+          $ref: "#/components/schemas/AtomicUnits"
+        available_balance_units:
+          $ref: "#/components/schemas/AtomicUnits"
+        next_nonce:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740991
+    LedgerTransaction:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - network_id
+        - from
+        - to
+        - amount_units
+        - fee_units
+        - nonce
+        - timestamp
+        - signature
+      properties:
+        id:
+          $ref: "#/components/schemas/Hash"
+        type:
+          type: string
+          enum: [token_create, token_transfer]
+        network_id:
+          type: string
+        from:
+          $ref: "#/components/schemas/AddressOrSystem"
+        to:
+          $ref: "#/components/schemas/Address"
+        amount_units:
+          $ref: "#/components/schemas/AtomicUnits"
+        fee_units:
+          type: string
+          const: "0"
+        nonce:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+        timestamp:
+          $ref: "#/components/schemas/TransactionTimestamp"
+        signature:
+          $ref: "#/components/schemas/SignatureOrSystem"
+        memo:
+          $ref: "#/components/schemas/Memo"
+        token_id:
+          $ref: "#/components/schemas/Hash"
+        token_name:
+          type: string
+        token_symbol:
+          type: string
+        token_decimals:
+          type: integer
+          minimum: 0
+          maximum: 18
+        token_creation_fee_units:
+          $ref: "#/components/schemas/AtomicUnits"
+    BroadcastTransaction:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - network_id
+        - from
+        - to
+        - amount_units
+        - fee_units
+        - nonce
+        - timestamp
+        - signature
+      properties:
+        id:
+          $ref: "#/components/schemas/Hash"
+        type:
+          type: string
+          enum: [token_transfer]
+        network_id:
+          type: string
+        from:
+          $ref: "#/components/schemas/Address"
+        to:
+          $ref: "#/components/schemas/Address"
+        amount_units:
+          $ref: "#/components/schemas/AtomicUnits"
+        fee_units:
+          type: string
+          const: "0"
+        nonce:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740991
+        timestamp:
+          $ref: "#/components/schemas/PositiveTransactionTimestamp"
+        signature:
+          $ref: "#/components/schemas/Signature"
+        memo:
+          $ref: "#/components/schemas/Memo"
+        token_id:
+          $ref: "#/components/schemas/Hash"
+    Event:
+      type: object
+      additionalProperties: false
+      required:
+        - cursor
+        - id
+        - kind
+        - network_id
+        - block_height
+        - block_hash
+        - block_timestamp
+        - transaction_index
+        - confirmed_at
+        - confirmations
+        - required_confirmations
+        - final
+        - asset
+        - transaction
+      properties:
+        cursor:
+          type: string
+        id:
+          $ref: "#/components/schemas/Hash"
+        kind:
+          type: string
+          enum: [genesis_allocation, native_transfer, token_create, token_transfer]
+        network_id:
+          type: string
+        block_height:
+          type: integer
+          format: int64
+        block_hash:
+          $ref: "#/components/schemas/Hash"
+        block_timestamp:
+          type: integer
+          format: int64
+        transaction_index:
+          type: integer
+          minimum: 0
+        confirmed_at:
+          type: integer
+          format: int64
+        confirmations:
+          type: integer
+          format: int64
+          minimum: 0
+        required_confirmations:
+          type: integer
+          format: int64
+          minimum: 0
+        final:
+          type: boolean
+        asset:
+          $ref: "#/components/schemas/Asset"
+        transaction:
+          $ref: "#/components/schemas/LedgerTransaction"
+    EventPage:
+      type: object
+      additionalProperties: false
+      required: [api_version, network_id, chain_height, events, next_cursor, has_more]
+      properties:
+        api_version:
+          const: 1.0.0
+        network_id:
+          type: string
+        chain_height:
+          type: integer
+          format: int64
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/Event"
+        next_cursor:
+          type: string
+        has_more:
+          type: boolean
+    TransactionStatus:
+      type: object
+      additionalProperties: false
+      required:
+        - api_version
+        - network_id
+        - chain_height
+        - status
+        - confirmed
+        - final
+        - confirmations
+        - required_confirmations
+        - transaction
+      properties:
+        api_version:
+          const: 1.0.0
+        network_id:
+          type: string
+        chain_height:
+          type: integer
+          format: int64
+        status:
+          type: string
+          enum: [pending, confirmed]
+        confirmed:
+          type: boolean
+        final:
+          type: boolean
+        confirmations:
+          type: integer
+          format: int64
+        required_confirmations:
+          type: integer
+          format: int64
+        block_height:
+          type: integer
+          format: int64
+        block_hash:
+          $ref: "#/components/schemas/Hash"
+        transaction:
+          $ref: "#/components/schemas/LedgerTransaction"
+    BroadcastResult:
+      type: object
+      additionalProperties: false
+      required: [api_version, network_id, status, transaction_id]
+      properties:
+        api_version:
+          const: 1.0.0
+        network_id:
+          type: string
+        status:
+          const: accepted
+        transaction_id:
+          $ref: "#/components/schemas/Hash"
+        consensus_hash:
+          type: string
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string

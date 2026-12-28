@@ -1,0 +1,126 @@
+# Operating systems and editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Local agent and tool state
+.agents/
+.claude/
+.codex/
+.openai/
+*.private.md
+
+# Environment files and deployment secrets
+.env
+.env.*
+*.env
+*.env.local
+!.env.example
+!.env.trade.example
+!*.env.example
+!env.example
+*.secret
+*.secrets
+secrets/
+.secrets/
+credentials*.json
+service-account*.json
+
+# Private keys, certificates, and keystores
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+node_key.json
+priv_validator_key.json
+priv_validator_state.json
+
+# Wallets and encrypted browser exports
+*.wallet
+*.wallet.json
+*.teon-vault.json
+*.vault.json
+wallets/
+
+# Runtime blockchain state
+data/
+tx_archive/
+blockchain.json
+peers.json
+transactions.log
+*.pid
+*.log
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+
+# Go build and test output
+bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.so.*
+*.dylib
+*.test
+*.out
+*.prof
+coverage/
+coverage.*
+vendor/
+go.work
+go.work.sum
+
+# Frontend dependencies and output
+node_modules/
+.next/
+.nuxt/
+.svelte-kit/
+web/dist/
+
+# Release and generated output
+dist/
+build/
+out/
+release/
+teon-validator-bundles/
+validator-bundles/
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+checksums.txt
+
+# Infrastructure local state
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+.serverless/
+.caddy/
+caddy_data/
+caddy_config/
+
+# Caches, temporary files, and backups
+.cache/
+.pytest_cache/
+.coverage
+tmp/
+temp/
+*.tmp
+*.temp
+*.bak
+*.backup
+*.old
