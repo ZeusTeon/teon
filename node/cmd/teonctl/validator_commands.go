@@ -44,7 +44,7 @@ func validatorCommand(command string, args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: rejectRedirect}
 	var status apiResponse[validatorStatusData]
 	if err := getJSON(ctx, client, root+"/api/validators", &status); err != nil {
 		return err

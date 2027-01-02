@@ -89,7 +89,7 @@ func (app *Application) InitChain(
 	if len(req.AppStateBytes) > 0 {
 		var genesis validatorpolicy.Genesis
 		if err := json.Unmarshal(req.AppStateBytes, &genesis); err != nil || genesis.Version != validatorpolicy.Version ||
-			!transaction.IsAddress(genesis.TreasuryAddress) {
+			!transaction.IsAddressForNetwork(req.ChainId, genesis.TreasuryAddress) {
 			return nil, fmt.Errorf("valid genesis policy and reserved treasury address required")
 		}
 		policy := &validatorpolicy.State{Version: validatorpolicy.Version, NetworkID: req.ChainId, TreasuryAddress: genesis.TreasuryAddress}
@@ -132,8 +132,11 @@ func (app *Application) CheckTx(
 		return rejectedCheckTx(codeInvalidEnvelope, err.Error()), nil
 	}
 
-	candidate := app.chain.CloneCommitted()
-	if _, err := applyEnvelope(candidate, envelope); err != nil {
+	if envelope.Kind == EnvelopeKindTx {
+		if !app.chain.CheckCommittedTransaction(envelope.Transaction) {
+			return rejectedCheckTx(codeInvalidState, "transaction failed TEON state validation"), nil
+		}
+	} else if _, err := applyEnvelope(app.chain.CloneCommitted(), envelope); err != nil {
 		return rejectedCheckTx(codeInvalidState, err.Error()), nil
 	}
 	return &abcitypes.ResponseCheckTx{Code: abcitypes.CodeTypeOK}, nil
@@ -306,7 +309,7 @@ func (app *Application) Query(
 		}, nil
 	case "/balance":
 		address := string(req.Data)
-		if !transaction.IsAddress(address) {
+		if !transaction.IsAddressForNetwork(app.chain.NetworkID, address) {
 			return &abcitypes.ResponseQuery{Code: codeInvalidEnvelope, Log: "valid address required"}, nil
 		}
 		return &abcitypes.ResponseQuery{

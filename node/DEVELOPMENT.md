@@ -16,6 +16,7 @@ make test
 make test-race
 make build
 make test-bft-four-node
+make test-hybrid
 ```
 
 Local lifecycle:
@@ -43,14 +44,82 @@ Run `make benchmark` separately. It checks failover, recovery and admission,
 and uses 1, 4 and 16 concurrent senders for six finalized transfers each.
 Each sender signs a self-transfer of one atomic unit and waits for finality
 before the next nonce. Funding and refunds are outside the timed sections.
-The test checks that the original treasury balance is restored. Only the
+The test checks sender balances after every batch and verifies that the
+original treasury balance is restored. Only the
 loopback benchmark raises the HTTP request limit for status polling.
 
 TPS is finalized transfers divided by wall time, including signing, client
-requests and polling at 250 ms. p50 and p95 are end-to-end timings, not
+requests and polling at 250 ms. The per-minute rate is an extrapolation
+of each batch, not a sustained one-minute sample. p50 and p95 are end-to-end timings, not
 consensus-only latencies. This is a short local comparison, not a capacity
 guarantee. Do not run these commands concurrently: they share ports
 28081-28085, 26751-26755, 26851-26855 and 26951-26955.
+
+Use `TEON_BFT_MINUTE=1 make benchmark` for one 60-second window with 16
+senders instead of three short batches. The timer starts before launching
+the senders. Only final receipts observed before the deadline count toward
+TPS and latency percentiles. Outstanding requests are drained and checked
+separately before returning test funds. Report the workload and host setup
+with results: this does not measure live traffic or maximum network TPS.
+
+## Readiness and failover
+
+Use `/health/live` for the HTTP process and `/health/ready` to decide
+whether to serve traffic. With CometBFT, readiness checks the local chain,
+RPC network ID, catch-up status and committed height. A mismatch returns
+HTTP 503. On each host compare the network ID, height and tip hash from
+`/exchange/v1/network` with another independently operated node.
+If the chain is idle, a static height alone neither proves an outage nor
+demonstrates that the next transaction can finalize. Monitor voting power,
+recent successful commits, peer connectivity, disk space and backups
+separately. Never restart multiple validators based on a single failed probe.
+
+## Hybrid Wallet Experiment
+
+Run `make test-hybrid` from source on macOS/Linux, with no other testnet
+running. This disposable loopback test uses fresh keys and the reserved chain
+ID `teon-pq-test-v1`. It claims test supply, exercises the exchange API with
+one validator offline, restarts that validator, syncs a fifth node and admits
+it by quorum. Both test harnesses wait until all five nodes have positive
+voting power and agree on the committed height and application hash.
+Use `TEON_BFT_BENCH=1 make test-hybrid` to include the 126 timed transfers.
+Cleanup runs on exit. Never reuse these test keys, even across
+test runs: the chain ID is fixed. No mainnet keys or assets are needed.
+
+Only this chain requires both P-256 and ML-DSA-65 for each user transaction
+and treasury ownership proof. Its addresses and signatures are invalid on
+mainnet, and it rejects classic-only wallets. There is no runtime switch for
+changing the rules of an existing network. The regular local testnet, mainnet,
+Web Wallet and exchange HSM helper still use P-256. The CLI test fixture uses
+`teonctl create-wallet --hybrid-test`. Its JSON file contains BOTH secrets
+in plaintext. Use it only in disposable environments. Wallet export requires
+a new destination on a filesystem that supports hard links.
+
+Wire format for review:
+
+- The address body is `pq1_` plus the lowercase SHA-256 hex of the domain
+  `TEON/address/P256+ML-DSA-65/v1`, one zero byte, and both fixed-width public
+  keys (64-byte P-256 X || Y, then 1,952-byte ML-DSA-65). Append the first eight
+  lowercase SHA-256 hex digits of the ASCII body as a typo check.
+- Both sign the existing canonical transaction ID (ASCII hex), which commits
+  to the network and sender. The domain is `TEON/tx/P256+ML-DSA-65/v1`.
+  P-256 signs SHA-256(domain || zero byte || ID); randomized ML-DSA-65 signs
+  the ID with that domain as the context, using CIRCL.
+- The signature field is `pq1_` plus unpadded base64url of both public keys,
+  the 64-byte P-256 signature and the 3,309-byte ML-DSA-65 signature, in
+  that order. This is 7,190 characters, versus 128 on mainnet. Size the API,
+  mempool, archive and checkpoint tests accordingly.
+
+This is an experimental composition, not an audited protocol or a
+post-quantum consensus system. Validator admissions and CometBFT votes still
+use Ed25519. No existing balance is migrated or protected by this experiment.
+Before any activation: review the protocol independently, provide audited
+signers and backup recovery, specify authenticated key rotation and opt-in
+balance migration, coordinate a deterministic upgrade with validators, and
+test consensus migration, recovery and load. Do not change a live chain ID.
+
+See [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) and
+[CIRCL ML-DSA-65](https://pkg.go.dev/github.com/cloudflare/circl/sign/mldsa/mldsa65).
 
 ## Packages
 

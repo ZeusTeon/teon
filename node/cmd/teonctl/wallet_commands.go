@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -41,6 +42,7 @@ type balanceData struct {
 func createWallet(args []string) {
 	flags := flag.NewFlagSet("create-wallet", flag.ExitOnError)
 	name := flags.String("name", "TEON Treasury", "wallet display name")
+	hybrid := flags.Bool("hybrid-test", false, "P-256 + ML-DSA-65 wallet for teon-pq-test-v1 only")
 	output := flags.String("output", "", "new private wallet JSON file")
 	if err := flags.Parse(args); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -51,7 +53,12 @@ func createWallet(args []string) {
 		os.Exit(2)
 	}
 
-	created, path, err := createWalletFile(*name, *output)
+	create := wallet.CreateWallet
+	if *hybrid {
+		create = wallet.CreateHybridTestWallet
+		fmt.Println("Experimental wallet for teon-pq-test-v1 ONLY. Never send real funds.")
+	}
+	created, path, err := createWalletFileWith(*name, *output, create)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Could not create wallet: %v\n", err)
 		os.Exit(1)
@@ -62,6 +69,10 @@ func createWallet(args []string) {
 }
 
 func createWalletFile(name string, output string) (*wallet.Wallet, string, error) {
+	return createWalletFileWith(name, output, wallet.CreateWallet)
+}
+
+func createWalletFileWith(name, output string, create func(string) (*wallet.Wallet, error)) (*wallet.Wallet, string, error) {
 	path, err := filepath.Abs(strings.TrimSpace(output))
 	if err != nil {
 		return nil, "", fmt.Errorf("resolve output path: %w", err)
@@ -71,7 +82,7 @@ func createWalletFile(name string, output string) (*wallet.Wallet, string, error
 	} else if !os.IsNotExist(err) {
 		return nil, "", fmt.Errorf("inspect output path: %w", err)
 	}
-	created, err := wallet.CreateWallet(strings.TrimSpace(name))
+	created, err := create(strings.TrimSpace(name))
 	if err != nil {
 		return nil, "", err
 	}
@@ -132,6 +143,8 @@ func claimInitialSupply(
 	if client == nil || treasury == nil {
 		return fmt.Errorf("HTTP client and treasury wallet are required")
 	}
+	// Never forward the admin header, or obtain signing parameters via a redirect.
+	client = &http.Client{Transport: client.Transport, Timeout: client.Timeout, CheckRedirect: rejectRedirect}
 	serverURL, err := safeServerURL(rawServerURL)
 	if err != nil {
 		return err
@@ -180,7 +193,7 @@ func claimInitialSupply(
 	}
 	defer response.Body.Close()
 	var claim apiResponse[json.RawMessage]
-	if err := json.NewDecoder(response.Body).Decode(&claim); err != nil {
+	if err := decodeOperatorResponse(response.Body, &claim); err != nil {
 		return fmt.Errorf("decode claim response: %w", err)
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 || !claim.Success {
@@ -230,10 +243,6 @@ func sendCoins(args []string) {
 		fmt.Fprintln(os.Stderr, "Amount must be positive TEON with at most 8 decimal places.")
 		os.Exit(2)
 	}
-	if !transaction.IsAddress(strings.TrimSpace(*destination)) {
-		fmt.Fprintln(os.Stderr, "Destination is not a valid TEON address.")
-		os.Exit(2)
-	}
 	if strings.TrimSpace(*memo) != "" && !transaction.IsMemo(strings.TrimSpace(*memo)) {
 		fmt.Fprintln(os.Stderr, "Memo must contain 1-64 letters, digits, dot, underscore, hyphen, or colon.")
 		os.Exit(2)
@@ -248,7 +257,7 @@ func sendCoins(args []string) {
 		fmt.Fprintf(os.Stderr, "Could not load source wallet: %v\n", err)
 		os.Exit(1)
 	}
-	client, err := exchangeclient.New(safeURL, &http.Client{Timeout: 10 * time.Second})
+	client, err := exchangeclient.New(safeURL, &http.Client{Timeout: 10 * time.Second, CheckRedirect: rejectRedirect})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Could not initialize TEON API client: %v\n", err)
 		os.Exit(1)
@@ -286,19 +295,28 @@ func sendNativeTransfer(
 	if !ok || amount.Sign() <= 0 {
 		return "", fmt.Errorf("amount units must be a positive canonical integer")
 	}
-	if !transaction.IsAddress(destination) || (memo != "" && !transaction.IsMemo(memo)) {
+	if memo != "" && !transaction.IsMemo(memo) {
 		return "", fmt.Errorf("invalid transfer destination or memo")
 	}
 	network, err := client.Network(ctx)
 	if err != nil {
 		return "", fmt.Errorf("read network: %w", err)
 	}
-	if !network.NodeReady || !network.IntegrationAPIReady || !transaction.IsNetworkID(network.NetworkID) {
+	if !network.NodeReady || !network.IntegrationAPIReady || !transaction.IsNetworkID(network.NetworkID) ||
+		network.NativeAsset.ID != exchangeapi.NativeAssetID || network.TransferFeeUnits != "0" {
 		return "", fmt.Errorf("TEON node is not ready for signed transfers")
+	}
+	if !transaction.IsAddressForNetwork(network.NetworkID, source.PublicKey) ||
+		!transaction.IsAddressForNetwork(network.NetworkID, destination) {
+		return "", fmt.Errorf("source or destination incompatible with network %s", network.NetworkID)
 	}
 	account, err := client.Account(ctx, source.PublicKey, exchangeapi.NativeAssetID)
 	if err != nil {
 		return "", fmt.Errorf("read source account: %w", err)
+	}
+	if account.NetworkID != network.NetworkID || account.Address != source.PublicKey ||
+		account.Asset.ID != exchangeapi.NativeAssetID {
+		return "", fmt.Errorf("source account, asset or network mismatch")
 	}
 	available, ok := transaction.ParseUnits(account.AvailableBalanceUnits)
 	if !ok || available.Cmp(amount) < 0 {
@@ -330,23 +348,42 @@ func sendNativeTransfer(
 	if err != nil {
 		return "", fmt.Errorf("broadcast transfer: %w", err)
 	}
-	if broadcast.TransactionID != tx.ID {
-		return "", fmt.Errorf("node returned a different transaction id")
+	if broadcast.NetworkID != tx.NetworkID || broadcast.TransactionID != tx.ID {
+		return "", fmt.Errorf("node returned a different network or transaction id; check %s before retrying", tx.ID)
 	}
 
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		confirmed, err := client.Transaction(ctx, tx.ID)
-		if err == nil && confirmed.Final && confirmed.Transaction.ID == tx.ID {
+		if err == nil && confirmed.Final {
+			if !matchesFinalTransfer(tx, confirmed) {
+				return "", fmt.Errorf("inconsistent receipt; check %s before retrying", tx.ID)
+			}
 			return tx.ID, nil
 		}
 		select {
 		case <-ctx.Done():
-			return "", fmt.Errorf("transfer was broadcast but not finalized before timeout: %w", ctx.Err())
+			return "", fmt.Errorf("transfer broadcast; check %s before retrying: %w", tx.ID, ctx.Err())
 		case <-ticker.C:
 		}
 	}
+}
+
+// This consistency check is not an independent proof of a CometBFT commit.
+func matchesFinalTransfer(tx *transaction.Transaction, receipt exchangeapi.TransactionResponse) bool {
+	got := receipt.Transaction
+	return receipt.NetworkID == tx.NetworkID && receipt.Final && receipt.Confirmed &&
+		receipt.BlockHeight != nil && *receipt.BlockHeight > 0 && *receipt.BlockHeight <= receipt.ChainHeight &&
+		receipt.Confirmations > 0 && receipt.Confirmations >= receipt.RequiredConfirmations &&
+		got.NetworkID == tx.NetworkID && got.ID == tx.ID && got.From == tx.From && got.To == tx.To &&
+		got.Type == "" && got.TokenID == "" && got.AmountUnits == tx.AmountUnits && got.FeeUnits == "0" &&
+		got.Nonce == tx.Nonce && got.Timestamp == strconv.FormatInt(tx.Timestamp, 10) &&
+		got.Memo == tx.Memo && got.Signature == tx.Signature
+}
+
+func rejectRedirect(_ *http.Request, _ []*http.Request) error {
+	return http.ErrUseLastResponse
 }
 
 func getJSON(ctx context.Context, client *http.Client, endpoint string, target any) error {
@@ -362,7 +399,19 @@ func getJSON(ctx context.Context, client *http.Client, endpoint string, target a
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return fmt.Errorf("HTTP %s", response.Status)
 	}
-	return json.NewDecoder(response.Body).Decode(target)
+	return decodeOperatorResponse(response.Body, target)
+}
+
+func decodeOperatorResponse(body io.Reader, target any) error {
+	const maxBytes = 1 << 20
+	raw, err := io.ReadAll(io.LimitReader(body, maxBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(raw) > maxBytes {
+		return fmt.Errorf("operator response exceeds %d bytes", maxBytes)
+	}
+	return json.Unmarshal(raw, target)
 }
 
 func safeServerURL(raw string) (string, error) {

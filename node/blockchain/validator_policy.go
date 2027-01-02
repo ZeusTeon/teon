@@ -19,7 +19,7 @@ func (bc *Blockchain) InitializeValidatorPolicy(policy *validatorpolicy.State) e
 	if err := policy.Validate(); err != nil {
 		return err
 	}
-	if policy.NetworkID != bc.NetworkID || !transaction.IsAddress(policy.TreasuryAddress) ||
+	if policy.NetworkID != bc.NetworkID || !transaction.IsAddressForNetwork(bc.NetworkID, policy.TreasuryAddress) ||
 		bc.ValidatorPolicy != nil || len(bc.Chain) != 1 || bc.Chain[0].Index != 0 {
 		return fmt.Errorf("validator policy must be initialized with the reserved treasury at genesis")
 	}

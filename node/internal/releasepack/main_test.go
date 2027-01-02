@@ -51,7 +51,8 @@ func TestAnonymousArchiveUsesOnlyManifestFiles(t *testing.T) {
 		t.Fatal("unlisted files entered the archive")
 	}
 	put("sample.go", `{"private_key":"`+strings.Repeat("a", 64)+`"}`)
-	for _, path := range []string{"owner.private.md", "sample.go", "../up.sh", "up.sh\nup.sh"} {
+	put("seed.json", `{"mldsa65_seed":"`+strings.Repeat("b", 64)+`"}`)
+	for _, path := range []string{"owner.private.md", "sample.go", "seed.json", "../up.sh", "up.sh\nup.sh"} {
 		if err := pack(dir, dest, put("files", path)); err == nil {
 			t.Errorf("unsafe manifest accepted: %s", path)
 		}

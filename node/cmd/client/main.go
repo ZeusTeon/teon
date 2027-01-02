@@ -68,20 +68,19 @@ func (ca *ClientApp) CreateWallet() {
 		name = "My Wallet"
 	}
 
-	var err error
-	ca.wallet, err = wallet.CreateWallet(name)
+	created, err := wallet.CreateWallet(name)
 	if err != nil {
 		fmt.Printf("Error creating wallet: %v\n", err)
 		return
 	}
 
-	fmt.Printf("✓ Wallet created successfully!\n")
-	fmt.Printf("Address: %s\n", ca.wallet.PublicKey[:32]+"...")
-	path, err := ca.wallet.ExportToProjectWalletDir()
+	path, err := created.ExportToProjectWalletDir()
 	if err != nil {
 		fmt.Printf("Error saving wallet: %v\n", err)
 		return
 	}
+	ca.wallet = created
+	fmt.Printf("Address: %s\n", ca.wallet.PublicKey[:32]+"...")
 	fmt.Printf("✓ Wallet saved to %s\n", path)
 	fmt.Printf("WARNING: Keep this file private. It contains your private key.\n")
 	ca.claimInitialSupplyIfAvailable()
@@ -99,13 +98,13 @@ func (ca *ClientApp) ImportWallet() {
 		walletPath = filepath.Join(config.WalletDir(), walletFile)
 	}
 
-	var err error
-	ca.wallet, err = wallet.ImportWallet(walletPath)
+	imported, err := wallet.ImportWallet(walletPath)
 	if err != nil {
 		fmt.Printf("Error importing wallet: %v\n", err)
 		return
 	}
 
+	ca.wallet = imported
 	fmt.Printf("✓ Wallet imported successfully!\n")
 	fmt.Printf("Address: %s\n", ca.wallet.PublicKey[:32]+"...")
 }

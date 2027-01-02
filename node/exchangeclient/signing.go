@@ -30,7 +30,7 @@ func BuildTransfer(
 	nonce int64,
 	timestamp int64,
 ) (SigningPayload, error) {
-	if !transaction.IsNetworkID(networkID) {
+	if !transaction.IsNetworkID(networkID) || networkID == transaction.HybridTestNetwork {
 		return SigningPayload{}, fmt.Errorf("invalid network id")
 	}
 	if !transaction.IsAddress(from) || !transaction.IsAddress(to) {

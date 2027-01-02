@@ -201,15 +201,15 @@ components:
       examples: ["100000000"]
     Address:
       type: string
-      pattern: "^[0-9a-f]{128}$"
-      description: Lowercase hexadecimal P-256 X and Y coordinates.
+      pattern: "^([0-9a-f]{128}|pq1_[0-9a-f]{72})$"
+      description: Lowercase hexadecimal P-256 X and Y coordinates. Only teon-pq-test-v1 uses pq1_ hybrid addresses instead.
     Hash:
       type: string
       pattern: "^[0-9a-f]{64}$"
     Signature:
       type: string
-      pattern: "^[0-9a-f]{128}$"
-      description: Fixed-width P-256 ECDSA r || s signature.
+      pattern: "^([0-9a-f]{128}|pq1_[A-Za-z0-9_-]{7186})$"
+      description: Fixed-width P-256 ECDSA r || s signature. Only teon-pq-test-v1 requires pq1_ hybrid proofs instead.
     AddressOrSystem:
       oneOf:
         - $ref: "#/components/schemas/Address"

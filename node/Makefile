@@ -6,7 +6,7 @@ VERSION ?= dev
 SERVER_LDFLAGS ?= -X=teon.network/buildinfo.Version=$(VERSION)
 RELEASE_TARGETS ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
 export GOCACHE
-.PHONY: testnet benchmark source-release
+.PHONY: testnet benchmark source-release test-hybrid
 
 help:
 	@echo "TEON Network - Blockchain in Go"
@@ -31,6 +31,7 @@ help:
 	@echo "  make test            - Run tests"
 	@echo "  make test-race       - Run tests with the Go race detector"
 	@echo "  make test-bft-four-node - Run the local 4-validator failover smoke test"
+	@echo "  make test-hybrid      - Test P-256 + ML-DSA-65 wallets on an isolated local chain"
 	@echo "  make testnet         - Run a disposable local four-validator network (Ctrl+C to stop)"
 	@echo "  make benchmark       - Measure finalized local transfers and stop"
 	@echo "  make source-release VERSION=... - Package reviewed public source files"
@@ -121,6 +122,9 @@ test-race:
 
 test-bft-four-node: build
 	sh scripts/test-bft-four-node.sh
+
+test-hybrid: build
+	sh scripts/test-bft-four-node.sh --hybrid
 
 testnet: build
 	sh scripts/test-bft-four-node.sh --serve

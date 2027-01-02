@@ -4,7 +4,28 @@ import (
 	"bufio"
 	"strings"
 	"testing"
+
+	"teon.network/wallet"
 )
+
+func TestFailedCreationKeepsActiveWallet(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TEON_PROJECT_DIR", dir)
+	t.Setenv("TEON_DATA_DIR", dir)
+	t.Setenv("TEON_WALLET_DIR", dir)
+	current, err := wallet.CreateWallet("saved")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := current.ExportToProjectWalletDir(); err != nil {
+		t.Fatal(err)
+	}
+	client := &ClientApp{wallet: current, reader: bufio.NewReader(strings.NewReader("saved\n"))}
+	client.CreateWallet()
+	if client.wallet != current {
+		t.Fatal("switched to an unsaved wallet")
+	}
+}
 
 func TestReadMenuChoiceStopsOnEOF(t *testing.T) {
 	choice, ok := readMenuChoice(bufio.NewReader(strings.NewReader("")))

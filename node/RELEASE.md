@@ -9,7 +9,8 @@ make release-check VERSION=0.7.1
 ```
 
 It runs formatting checks, unit tests, `go vet`, `govulncheck`, the race
-detector, Web Wallet tests, four-validator failover, non-validator catch-up, current-platform
+detector, Web Wallet tests, four-validator failover with both standard and
+experimental hybrid wallets on separate test chains, non-validator catch-up, current-platform
 packaging, checksum verification, and an archive secret scan.
 
 Build an archive for the current platform:

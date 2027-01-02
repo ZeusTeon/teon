@@ -54,6 +54,8 @@ node ../web/smoke-test.cjs
 echo "==> Four-validator failover"
 make build VERSION="$VERSION"
 sh scripts/test-bft-four-node.sh
+echo "==> Hybrid wallet failover (isolated test network)"
+sh scripts/test-bft-four-node.sh --hybrid
 
 echo "==> Current-platform release"
 target="$(go env GOOS)/$(go env GOARCH)"
@@ -68,14 +70,14 @@ fi
 tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/teon-release-check.XXXXXX")
 trap 'rm -rf "$tmp_dir"' EXIT INT TERM
 tar -tzf "$archive" > "$tmp_dir/archive-files.txt"
-if grep -E '(^|/)(\.env|node_key\.json|priv_validator_key\.json|priv_validator_state\.json|[^/]*\.wallet\.json|[^/]*\.teon-vault\.json)$' "$tmp_dir/archive-files.txt" >/dev/null 2>&1; then
+if grep -E '(^|/)(\.env|node_key\.json|priv_validator_key\.json|priv_validator_state\.json|wallet\.tmp-[^/]*|[^/]*\.wallet\.json|[^/]*\.teon-vault\.json)$' "$tmp_dir/archive-files.txt" >/dev/null 2>&1; then
 	echo "Release archive contains a forbidden secret-bearing filename:" >&2
 	grep -E '(^|/)(\.env|node_key\.json|priv_validator_key\.json|priv_validator_state\.json|[^/]*\.wallet\.json|[^/]*\.teon-vault\.json)$' "$tmp_dir/archive-files.txt" >&2
 	exit 1
 fi
 
 tar -xzf "$archive" -C "$tmp_dir"
-if rg -n --hidden -- '-----BEGIN ([A-Z ]+ )?PRIVATE KEY-----|"private_key"[[:space:]]*:[[:space:]]*"[0-9a-fA-F]{32,}"' "$tmp_dir/teon-node_${VERSION}_$(go env GOOS)_$(go env GOARCH)" >/dev/null 2>&1; then
+if rg -n --hidden -- '-----BEGIN ([A-Z ]+ )?PRIVATE KEY-----|"(private_key|mldsa65_seed)"[[:space:]]*:[[:space:]]*"[0-9a-fA-F]{32,}"' "$tmp_dir/teon-node_${VERSION}_$(go env GOOS)_$(go env GOARCH)" >/dev/null 2>&1; then
 	echo "Release archive appears to contain private key material." >&2
 	exit 1
 fi

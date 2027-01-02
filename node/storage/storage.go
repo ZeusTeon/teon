@@ -100,7 +100,7 @@ func (bs *BlockchainStorage) LoadBlockchain() (*blockchain.Blockchain, error) {
 		if err := persisted.ValidatorPolicy.Validate(); err != nil {
 			return nil, err
 		}
-		if persisted.ValidatorPolicy.NetworkID != bc.NetworkID || !transaction.IsAddress(persisted.ValidatorPolicy.TreasuryAddress) {
+		if persisted.ValidatorPolicy.NetworkID != bc.NetworkID || !transaction.IsAddressForNetwork(bc.NetworkID, persisted.ValidatorPolicy.TreasuryAddress) {
 			return nil, fmt.Errorf("stored validator policy does not match network or treasury")
 		}
 		bc.ValidatorPolicy = persisted.ValidatorPolicy.Clone()

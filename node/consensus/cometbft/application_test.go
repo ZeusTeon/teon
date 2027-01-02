@@ -53,6 +53,47 @@ func TestApplicationCommitsGenesisAndTransfer(t *testing.T) {
 	}
 }
 
+func TestHybridRejectsIncompleteProofBeforeAndDuringConsensus(t *testing.T) {
+	t.Setenv("TEON_NETWORK_ID", transaction.HybridTestNetwork)
+	app, chain := newTestApplication(t)
+	w, err := wallet.CreateHybridTestWallet("treasury")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := transaction.NewTransactionFromUnits(w.PublicKey, w.PublicKey, "1")
+	proof.Nonce = 1
+	if err := w.SignTransaction(proof); err != nil {
+		t.Fatal(err)
+	}
+	finalizeAndCommit(t, app, 1, 100, encodeTestEnvelope(t, NewGenesisEnvelope(proof)))
+	tx := transaction.NewTransactionFromUnits(w.PublicKey, w.PublicKey, "10")
+	tx.Nonce = 1
+	if err := w.SignTransaction(tx); err != nil {
+		t.Fatal(err)
+	}
+	valid := encodeTestEnvelope(t, NewTransactionEnvelope(tx))
+	tx.Signature = tx.Signature[:128]
+	bad := encodeTestEnvelope(t, NewTransactionEnvelope(tx))
+	check, err := app.CheckTx(t.Context(), &abcitypes.RequestCheckTx{Tx: bad})
+	if err != nil || check.Code == abcitypes.CodeTypeOK {
+		t.Fatal("mempool accepted truncated signature")
+	}
+	proposal, err := app.ProcessProposal(t.Context(), &abcitypes.RequestProcessProposal{Txs: [][]byte{bad}})
+	if err != nil || proposal.Status != abcitypes.ResponseProcessProposal_REJECT {
+		t.Fatal("consensus accepted truncated signature")
+	}
+	assertCheckTxOK(t, app, valid)
+	finalizeAndCommit(t, app, 2, 101, valid)
+	restored, err := app.store.LoadBlockchain()
+	if err != nil || !bytes.Equal(chain.StateHash(), restored.StateHash()) || restored.CheckCommittedTransaction(tx) {
+		t.Fatal("state did not survive reload")
+	}
+	replayed, err := DecodeEnvelope(valid)
+	if err != nil || restored.CheckCommittedTransaction(replayed.Transaction) {
+		t.Fatal("restored chain accepted replay")
+	}
+}
+
 func TestGenesisClaimWorksAfterEmptyConsensusBlock(t *testing.T) {
 	app, chain := newTestApplication(t)
 	finalizeAndCommit(t, app, 1, 100)

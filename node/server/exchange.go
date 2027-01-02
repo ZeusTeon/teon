@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"teon.network/blockchain"
 	"teon.network/buildinfo"
@@ -77,10 +76,10 @@ func (s *Server) HandleExchangeValidateAddress(w http.ResponseWriter, r *http.Re
 	response := exchangeapi.AddressValidationResponse{
 		NetworkID: s.Blockchain.NetworkID,
 		Address:   request.Address,
-		Valid:     transaction.IsAddress(request.Address),
+		Valid:     transaction.IsAddressForNetwork(s.Blockchain.NetworkID, request.Address),
 	}
 	if !response.Valid {
-		response.Reason = "address must be a canonical lowercase 128-character P-256 public key"
+		response.Reason = "a canonical TEON address for this network is required"
 	}
 	writeExchangeJSON(w, http.StatusOK, response)
 }
@@ -95,7 +94,7 @@ func (s *Server) HandleExchangeAccount(w http.ResponseWriter, r *http.Request) {
 	}
 
 	address := strings.TrimPrefix(r.URL.Path, "/exchange/v1/accounts/")
-	if strings.Contains(address, "/") || !transaction.IsAddress(address) {
+	if strings.Contains(address, "/") || !transaction.IsAddressForNetwork(s.Blockchain.NetworkID, address) {
 		writeExchangeError(w, http.StatusBadRequest, "invalid_address", "a canonical TEON address is required")
 		return
 	}
@@ -315,12 +314,7 @@ func (s *Server) exchangeNodeReady(ctx context.Context) bool {
 	if !s.Blockchain.IsOperational() {
 		return false
 	}
-	if s.ConsensusClient == nil {
-		return true
-	}
-	readyCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	return s.ConsensusClient.Ready(readyCtx) == nil
+	return s.consensusReadiness(ctx) == ""
 }
 
 func (s *Server) exchangeFinalityModel() string {

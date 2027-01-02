@@ -20,6 +20,55 @@ import (
 	"teon.network/wallet"
 )
 
+type readinessClient struct {
+	ConsensusClient
+	id     string
+	height int64
+	err    error
+}
+
+func (c readinessClient) CommittedHeight(_ context.Context, id string) (int64, error) {
+	if id != c.id {
+		return 0, fmt.Errorf("network mismatch")
+	}
+	return c.height, c.err
+}
+
+func TestReadinessRequiresMatchingConsensus(t *testing.T) {
+	bc := blockchain.NewBlockchain()
+	srv := NewServer("8080", bc, network.NewNetwork())
+	srv.ConsensusMode = config.ConsensusModeCometBFT
+	if _, err := bc.FinalizeConsensusBlock(1, 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		client ConsensusClient
+		ready  bool
+	}{
+		{"missing", nil, false},
+		{"other network", readinessClient{id: "other", height: 1}, false},
+		{"behind", readinessClient{id: bc.NetworkID, height: 0}, false},
+		{"ahead", readinessClient{id: bc.NetworkID, height: 2}, false},
+		{"rpc down", readinessClient{id: bc.NetworkID, err: fmt.Errorf("private endpoint")}, false},
+		{"matching idle chain", readinessClient{id: bc.NetworkID, height: 1}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv.ConsensusClient = tc.client
+			r := httptest.NewRecorder()
+			srv.HandleReady(r, httptest.NewRequest(http.MethodGet, "/health/ready", nil))
+			want := http.StatusServiceUnavailable
+			if tc.ready {
+				want = http.StatusOK
+			}
+			if r.Code != want || strings.Contains(r.Body.String(), "private endpoint") ||
+				srv.exchangeNodeReady(t.Context()) != tc.ready || r.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("readiness mismatch: %d %s", r.Code, r.Body.String())
+			}
+		})
+	}
+}
+
 func TestNodeAuthenticationRequiresSecretAndConsensusHeaders(t *testing.T) {
 	bc := blockchain.NewBlockchain()
 	srv := NewServer("8080", bc, network.NewNetwork())

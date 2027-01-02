@@ -31,7 +31,7 @@ func main() {
 }
 
 var sensitive = regexp.MustCompile(`(?i)(^|/)(\.git|\.env|\.env\.trade|secrets|wallets|\.cache|\.DS_Store|.*\.private\.md|.*\.(wallet|vault|teon-vault)\.json|priv_validator_.*\.json|node_key\.json|.*\.(key|pem|pfx|p12))$`)
-var privateData = regexp.MustCompile(`(?i)-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----|"(private_key|priv_key)"\s*:\s*("[a-z0-9+/=]{32,}"|\{)|(/Users/|/home/)[a-z0-9._-]+/|[A-Z]:\\Users\\`)
+var privateData = regexp.MustCompile(`(?i)-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----|"(private_key|priv_key|mldsa65_seed)"\s*:\s*("[a-z0-9+/=]{32,}"|\{)|(/Users/|/home/)[a-z0-9._-]+/|[A-Z]:\\Users\\`)
 
 func pack(root, dest, manifest string) error {
 	var paths []string

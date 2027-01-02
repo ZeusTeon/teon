@@ -230,7 +230,7 @@ func (bc *Blockchain) AssignInitialSupply(address string) (*Block, bool) {
 	bc.Mutex.Lock()
 	defer bc.Mutex.Unlock()
 
-	if !transaction.IsAddress(address) || !bc.canAssignInitialSupplyLocked() ||
+	if !transaction.IsAddressForNetwork(bc.NetworkID, address) || !bc.canAssignInitialSupplyLocked() ||
 		(bc.ValidatorPolicy != nil && address != bc.ValidatorPolicy.TreasuryAddress) {
 		return nil, false
 	}
@@ -294,7 +294,7 @@ func (bc *Blockchain) QueueInitialSupply(address string) bool {
 	defer bc.Mutex.Unlock()
 
 	bc.ensureStateLocked()
-	if !transaction.IsAddress(address) || totalPositiveBalances(bc.Balances).Sign() != 0 ||
+	if !transaction.IsAddressForNetwork(bc.NetworkID, address) || totalPositiveBalances(bc.Balances).Sign() != 0 ||
 		(bc.ValidatorPolicy != nil && address != bc.ValidatorPolicy.TreasuryAddress) {
 		return false
 	}
@@ -319,47 +319,48 @@ func (bc *Blockchain) QueueInitialSupply(address string) bool {
 	return true
 }
 
-// AddTransaction adds a transaction to the pending queue
-func (bc *Blockchain) AddTransaction(tx *transaction.Transaction) bool {
-	bc.Mutex.Lock()
-	defer bc.Mutex.Unlock()
-
-	bc.ensureStateLocked()
-	if tx == nil {
-		return false
+func (bc *Blockchain) signedCandidate(tx *transaction.Transaction) *transaction.Transaction {
+	if tx == nil || tx.From == "SYSTEM" || tx.NetworkID != bc.NetworkID {
+		return nil
 	}
 	candidate := cloneTransaction(tx)
+	if !candidate.IsValid() || !candidate.NormalizeAmounts() || !candidate.IsValid() {
+		return nil
+	}
+	return candidate
+}
 
-	if bc.MaxPendingTx > 0 && len(bc.PendingTransactions) >= bc.MaxPendingTx {
-		fmt.Println("Transaction pool is full")
+// CheckCommittedTransaction is the CometBFT mempool check. Share only the
+// read-only committed indexes under RLock, never a proposal's pending queue.
+func (bc *Blockchain) CheckCommittedTransaction(tx *transaction.Transaction) bool {
+	candidate := bc.signedCandidate(tx)
+	if candidate == nil {
 		return false
 	}
-
-	if !candidate.IsValid() {
-		fmt.Println("Invalid transaction")
+	bc.Mutex.RLock()
+	defer bc.Mutex.RUnlock()
+	if bc.ProcessedTxIDs[candidate.ID] {
 		return false
 	}
-	if !candidate.NormalizeAmounts() || !candidate.IsValid() {
-		fmt.Println("Invalid transaction amount units")
+	view := Blockchain{
+		Balances: bc.Balances, Nonces: bc.Nonces, TokenDefinitions: bc.TokenDefinitions,
+		TokenBalances: bc.TokenBalances, TokenBalanceEntries: bc.TokenBalanceEntries,
+	}
+	return view.canQueueTransactionLocked(candidate)
+}
+
+// AddTransaction adds a transaction to the pending queue.
+func (bc *Blockchain) AddTransaction(tx *transaction.Transaction) bool {
+	candidate := bc.signedCandidate(tx)
+	if candidate == nil {
 		return false
 	}
-
-	if candidate.From == "SYSTEM" {
-		fmt.Println("System transactions can only be created by mining")
-		return false
-	}
-
-	if candidate.NetworkID != bc.NetworkID {
-		fmt.Println("Invalid transaction network id")
-		return false
-	}
-
-	if bc.ProcessedTxIDs[candidate.ID] || bc.PendingTxIDs[candidate.ID] {
-		fmt.Println("Duplicate transaction")
-		return false
-	}
-
-	if !bc.canQueueTransactionLocked(candidate) {
+	bc.Mutex.Lock()
+	defer bc.Mutex.Unlock()
+	bc.ensureStateLocked()
+	if (bc.MaxPendingTx > 0 && len(bc.PendingTransactions) >= bc.MaxPendingTx) ||
+		bc.ProcessedTxIDs[candidate.ID] || bc.PendingTxIDs[candidate.ID] ||
+		!bc.canQueueTransactionLocked(candidate) {
 		return false
 	}
 
@@ -491,19 +492,23 @@ func (bc *Blockchain) ReplaceCommitted(candidate *Blockchain) error {
 	bc.Mutex.Lock()
 	defer bc.Mutex.Unlock()
 
-	bc.NetworkID = committed.NetworkID
+	// Protocol settings are immutable after startup and read by concurrent API clients.
+	if bc.NetworkID != committed.NetworkID || bc.Difficulty != committed.Difficulty ||
+		bc.MiningReward != committed.MiningReward || bc.MaxBlocksInMemory != committed.MaxBlocksInMemory ||
+		bc.MaxChainBytes != committed.MaxChainBytes || bc.CheckpointKeepBlocks != committed.CheckpointKeepBlocks ||
+		bc.MaxPendingTx != committed.MaxPendingTx || bc.MaxTransactionsPerBlock != committed.MaxTransactionsPerBlock {
+		return fmt.Errorf("candidate cannot replace network or protocol settings")
+	}
 	bc.ValidatorPolicy = committed.ValidatorPolicy.Clone()
-	bc.Chain = cloneChain(committed.Chain)
-	bc.Difficulty = committed.Difficulty
+	bc.Chain = committed.Chain
 	bc.PendingTransactions = make([]*transaction.Transaction, 0)
-	bc.MiningReward = committed.MiningReward
-	bc.MaxBlocksInMemory = committed.MaxBlocksInMemory
-	bc.MaxChainBytes = committed.MaxChainBytes
-	bc.CheckpointKeepBlocks = committed.CheckpointKeepBlocks
-	bc.MaxPendingTx = committed.MaxPendingTx
-	bc.MaxTransactionsPerBlock = committed.MaxTransactionsPerBlock
-	bc.rebuildStateLocked()
-	bc.rebuildPendingIndexLocked()
+	bc.Balances = committed.Balances
+	bc.Nonces = committed.Nonces
+	bc.ProcessedTxIDs = committed.ProcessedTxIDs
+	bc.PendingTxIDs = committed.PendingTxIDs
+	bc.TokenDefinitions = committed.TokenDefinitions
+	bc.TokenBalances = committed.TokenBalances
+	bc.TokenBalanceEntries = committed.TokenBalanceEntries
 	return nil
 }
 
@@ -1244,7 +1249,7 @@ func (bc *Blockchain) rebuildStateLocked() {
 			}
 			if len(block.StateTokens) > 0 || len(block.StateTokenBalances) > 0 {
 				bc.TokenDefinitions = copyTokenDefinitions(block.StateTokens)
-				bc.TokenBalances = tokenBalancesFromSnapshot(block.StateTokenBalances)
+				bc.TokenBalances, _ = parseTokenBalancesSnapshot(block.NetworkID, block.StateTokenBalances)
 				bc.TokenBalanceEntries = countTokenBalanceEntries(bc.TokenBalances)
 			}
 		}
@@ -1262,10 +1267,10 @@ func (bc *Blockchain) rebuildPendingIndexLocked() {
 		if bc.MaxPendingTx > 0 && len(filteredPending) >= bc.MaxPendingTx {
 			break
 		}
-		if tx == nil || !tx.IsValid() || bc.ProcessedTxIDs[tx.ID] || bc.PendingTxIDs[tx.ID] {
+		candidate := bc.signedCandidate(tx)
+		if candidate == nil || bc.ProcessedTxIDs[candidate.ID] || bc.PendingTxIDs[candidate.ID] {
 			continue
 		}
-		candidate := cloneTransaction(tx)
 		if !bc.canQueueTransactionLocked(candidate) {
 			continue
 		}
@@ -1501,7 +1506,7 @@ func validateBlockTransactions(block *Block, balances map[string]*big.Int, nonce
 		stats = &validationStats{TokenBalanceEntries: countTokenBalanceEntries(tokenBalances)}
 	}
 	for _, tx := range block.Transactions {
-		if tx == nil || !tx.IsValid() || seenTxIDs[tx.ID] {
+		if tx == nil || tx.NetworkID != block.NetworkID || !tx.IsValid() || seenTxIDs[tx.ID] {
 			return false
 		}
 		amount, ok := tx.AmountInUnits()
@@ -1591,7 +1596,7 @@ func validateBlockTransactions(block *Block, balances map[string]*big.Int, nonce
 			nonces[address] = nonce
 		}
 		if len(block.StateTokens) > 0 || len(block.StateTokenBalances) > 0 {
-			checkpointTokenBalances, ok := parseTokenBalancesSnapshot(block.StateTokenBalances)
+			checkpointTokenBalances, ok := parseTokenBalancesSnapshot(block.NetworkID, block.StateTokenBalances)
 			if !ok || !validateTokenStateForNetwork(block.NetworkID, block.StateTokens, checkpointTokenBalances) {
 				return false
 			}
@@ -1702,14 +1707,14 @@ func validateCheckpointEnvelope(block *Block) bool {
 			tx.From != "SYSTEM" ||
 			!tx.IsTEONTransfer() ||
 			tx.Nonce != 0 ||
-			(tx.To != TokenCreationFeeVaultAddress && !transaction.IsAddress(tx.To)) ||
+			(tx.To != TokenCreationFeeVaultAddress && !transaction.IsAddressForNetwork(block.NetworkID, tx.To)) ||
 			seenAddresses[tx.To] {
 			return false
 		}
 		seenAddresses[tx.To] = true
 	}
 	for address, nonce := range block.StateNonces {
-		if !transaction.IsAddress(address) || nonce < 0 {
+		if !transaction.IsAddressForNetwork(block.NetworkID, address) || nonce < 0 {
 			return false
 		}
 	}
@@ -1735,7 +1740,7 @@ func isAllowedSystemTransaction(
 		return true
 	}
 	return systemTxCount == 1 &&
-		transaction.IsAddress(tx.To) &&
+		transaction.IsAddressForNetwork(block.NetworkID, tx.To) &&
 		amount.Cmp(transaction.InitialSupplyUnits()) == 0 &&
 		totalPositiveBalances(balances).Sign() == 0
 }
@@ -1850,12 +1855,7 @@ func tokenBalancesToSnapshot(balances map[string]map[string]*big.Int) map[string
 	return snapshot
 }
 
-func tokenBalancesFromSnapshot(snapshot map[string]map[string]string) map[string]map[string]*big.Int {
-	balances, _ := parseTokenBalancesSnapshot(snapshot)
-	return balances
-}
-
-func parseTokenBalancesSnapshot(snapshot map[string]map[string]string) (map[string]map[string]*big.Int, bool) {
+func parseTokenBalancesSnapshot(networkID string, snapshot map[string]map[string]string) (map[string]map[string]*big.Int, bool) {
 	balances := make(map[string]map[string]*big.Int, len(snapshot))
 	for tokenID, tokenBalances := range snapshot {
 		if !transaction.IsTokenID(tokenID) {
@@ -1863,7 +1863,7 @@ func parseTokenBalancesSnapshot(snapshot map[string]map[string]string) (map[stri
 		}
 		for address, rawBalance := range tokenBalances {
 			balance, ok := transaction.ParseUnits(rawBalance)
-			if !ok || balance.Sign() <= 0 || !transaction.IsAddress(address) {
+			if !ok || balance.Sign() <= 0 || !transaction.IsAddressForNetwork(networkID, address) {
 				return nil, false
 			}
 			if balances[tokenID] == nil {
@@ -1918,7 +1918,7 @@ func validateTokenStateForNetwork(networkID string, tokens map[string]TokenDefin
 		if token.ID != tokenID ||
 			token.NetworkID == "" ||
 			(networkID != "" && token.NetworkID != networkID) ||
-			!transaction.IsAddress(token.Creator) ||
+			!transaction.IsAddressForNetwork(token.NetworkID, token.Creator) ||
 			!transaction.IsTokenMetadata(token.Name, token.Symbol, token.Decimals) {
 			return false
 		}
@@ -1943,7 +1943,7 @@ func validateTokenStateForNetwork(networkID string, tokens map[string]TokenDefin
 		}
 		total := big.NewInt(0)
 		for address, balance := range balances[tokenID] {
-			if !transaction.IsAddress(address) || balance == nil || balance.Sign() <= 0 {
+			if !transaction.IsAddressForNetwork(token.NetworkID, address) || balance == nil || balance.Sign() <= 0 {
 				return false
 			}
 			total.Add(total, balance)

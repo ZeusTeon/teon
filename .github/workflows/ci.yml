@@ -54,3 +54,6 @@ jobs:
 
       - name: Validator failover and full-node catch-up
         run: make test-bft-four-node
+
+      - name: Hybrid wallet failover on an isolated chain
+        run: sh scripts/test-bft-four-node.sh --hybrid

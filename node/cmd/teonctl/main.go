@@ -131,7 +131,7 @@ func initNetwork(args []string) {
 		os.Exit(2)
 	}
 
-	if !*development && !transaction.IsAddress(*treasury) {
+	if !*development && !transaction.IsAddressForNetwork(*networkID, *treasury) {
 		fmt.Fprintln(os.Stderr, "--treasury-address is required; use --development only for disposable networks")
 		os.Exit(2)
 	}

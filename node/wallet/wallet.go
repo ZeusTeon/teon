@@ -16,6 +16,7 @@ import (
 type Wallet struct {
 	PublicKey  string  `json:"public_key"`
 	PrivateKey string  `json:"private_key"`
+	MLDSASeed  string  `json:"mldsa65_seed,omitempty"`
 	Balance    float64 `json:"balance"`
 	Name       string  `json:"name"`
 }
@@ -40,7 +41,24 @@ func CreateWallet(name string) (*Wallet, error) {
 	return wallet, nil
 }
 
-// ExportWallet exports a wallet to JSON file
+func CreateHybridTestWallet(name string) (*Wallet, error) {
+	w, err := CreateWallet(name)
+	if err != nil {
+		return nil, err
+	}
+	key, err := crypto.PrivateKeyFromString(w.PrivateKey)
+	if err != nil {
+		return nil, err
+	}
+	w.MLDSASeed = crypto.NewMLDSASeed()
+	w.PublicKey, err = crypto.HybridAddress(key, w.MLDSASeed)
+	if err != nil {
+		return nil, err
+	}
+	return w, nil
+}
+
+// ExportWallet publishes a complete private file without replacing an existing wallet.
 func (w *Wallet) ExportWallet(filepath string) error {
 	if err := os.MkdirAll(pathDir(filepath), 0700); err != nil {
 		return err
@@ -73,8 +91,9 @@ func (w *Wallet) ExportWallet(filepath string) error {
 	if err := tempFile.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tempPath, filepath); err != nil {
-		return err
+	// Link is atomic and exclusive even if a concurrent export wins the race.
+	if err := os.Link(tempPath, filepath); err != nil {
+		return fmt.Errorf("cannot create new wallet file: %w", err)
 	}
 
 	return nil
@@ -119,6 +138,12 @@ func (w *Wallet) Validate() error {
 		return fmt.Errorf("invalid wallet private key: %w", err)
 	}
 	derivedPublicKey := crypto.GetPublicKeyString(&privateKey.PublicKey)
+	if w.MLDSASeed != "" {
+		derivedPublicKey, err = crypto.HybridAddress(privateKey, w.MLDSASeed)
+		if err != nil {
+			return err
+		}
+	}
 	if strings.ToLower(strings.TrimSpace(w.PublicKey)) != derivedPublicKey {
 		return fmt.Errorf("wallet public key does not match private key")
 	}
@@ -133,9 +158,19 @@ func (w *Wallet) Validate() error {
 
 // SignTransaction signs a transaction with this wallet private key.
 func (w *Wallet) SignTransaction(tx *transaction.Transaction) error {
+	if tx == nil {
+		return fmt.Errorf("missing transaction")
+	}
+	tx.Signature = ""
+	if w == nil || tx.From != w.PublicKey {
+		return fmt.Errorf("transaction sender does not match wallet")
+	}
 	privateKey, err := crypto.PrivateKeyFromString(w.PrivateKey)
 	if err != nil {
 		return err
+	}
+	if w.MLDSASeed != "" {
+		return tx.SignHybridTransaction(privateKey, w.MLDSASeed)
 	}
 	return tx.SignTransaction(privateKey)
 }

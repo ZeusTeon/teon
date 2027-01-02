@@ -9,6 +9,146 @@ import (
 	"teon.network/wallet"
 )
 
+func TestHybridCheckpointPreservesSupplyTokensAndNonce(t *testing.T) {
+	t.Setenv("TEON_NETWORK_ID", transaction.HybridTestNetwork)
+	bc := NewBlockchain()
+	bc.MaxBlocksInMemory = 2
+	bc.CheckpointKeepBlocks = 0
+	alice, err := wallet.CreateHybridTestWallet("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob, err := wallet.CreateHybridTestWallet("bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := bc.AssignInitialSupply(testAddress(t, "legacy")); ok {
+		t.Fatal("legacy treasury accepted")
+	}
+	assignInitialSupply(t, bc, alice.PublicKey)
+	commit := func(tx *transaction.Transaction) {
+		t.Helper()
+		tx.Nonce = bc.GetNextNonce(alice.PublicKey)
+		if err := alice.SignTransaction(tx); err != nil || !bc.AddTransaction(tx) {
+			t.Fatalf("could not queue hybrid transfer: %v", err)
+		}
+		height := bc.GetLatestIndex() + 1
+		if _, err := bc.FinalizeConsensusBlock(height, height); err != nil {
+			t.Fatal(err)
+		}
+	}
+	issue := transaction.NewTokenCreateTransaction(alice.PublicKey, "Hybrid Token", "HYB", "500", 0)
+	setTokenCreationFee(bc, issue)
+	commit(issue)
+	send := transaction.NewTokenTransferTransaction(alice.PublicKey, bob.PublicKey, issue.TokenID, "15")
+	commit(send)
+	if bc.GetChainLength() != 1 || !bc.IsChainValid() {
+		t.Fatal("invalid checkpoint")
+	}
+	bc.RebuildState()
+	if bc.GetNextNonce(alice.PublicKey) != 3 || bc.AddTransaction(send) || bc.QueueInitialSupply(bob.PublicKey) {
+		t.Fatal("checkpoint allowed replay or reissuance")
+	}
+	if bc.GetTokenBalanceUnits(issue.TokenID, alice.PublicKey) != "485" ||
+		bc.GetTokenBalanceUnits(issue.TokenID, bob.PublicKey) != "15" ||
+		totalPositiveBalances(bc.Balances).Cmp(transaction.InitialSupplyUnits()) != 0 {
+		t.Fatal("checkpoint changed supply or balances")
+	}
+}
+
+func TestCheckCommittedMatchesIsolatedQueue(t *testing.T) {
+	bc := NewBlockchain()
+	alice, err := wallet.CreateWallet("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assignInitialSupply(t, bc, alice.PublicKey)
+	bob := testAddress(t, "bob")
+	compare := func(tx *transaction.Transaction, want bool) {
+		t.Helper()
+		if got := bc.CheckCommittedTransaction(tx); got != want || got != bc.CloneCommitted().AddTransaction(tx) {
+			t.Fatalf("committed check disagrees with proposed transaction: got %t, want %t", got, want)
+		}
+	}
+	transfer := transaction.NewTransactionFromUnits(alice.PublicKey, bob, "5")
+	transfer.Nonce = 1
+	if err := alice.SignTransaction(transfer); err != nil {
+		t.Fatal(err)
+	}
+	compare(transfer, true)
+	if !bc.AddTransaction(transfer) {
+		t.Fatal("committed check changed state")
+	}
+	compare(transfer, true) // the ABCI mempool must not include local pending transactions
+	if _, err := bc.FinalizeConsensusBlock(1, 100); err != nil {
+		t.Fatal(err)
+	}
+	compare(transfer, false)
+	for _, amount := range []string{"1", transaction.InitialSupplyUnitsString} {
+		tx := transaction.NewTransactionFromUnits(alice.PublicKey, bob, amount)
+		tx.Nonce = 2
+		if err := alice.SignTransaction(tx); err != nil {
+			t.Fatal(err)
+		}
+		compare(tx, amount == "1")
+	}
+	issue := transaction.NewTokenCreateTransaction(alice.PublicKey, "Token", "TKN", "500", 0)
+	setTokenCreationFee(bc, issue)
+	issue.Nonce = 2
+	if err := alice.SignTransaction(issue); err != nil {
+		t.Fatal(err)
+	}
+	compare(issue, true)
+	if !bc.AddTransaction(issue) {
+		t.Fatal("failed to queue token")
+	}
+	if _, err := bc.FinalizeConsensusBlock(2, 101); err != nil {
+		t.Fatal(err)
+	}
+	for _, amount := range []string{"500", "501"} {
+		tx := transaction.NewTokenTransferTransaction(alice.PublicKey, bob, issue.TokenID, amount)
+		tx.Nonce = 3
+		if err := alice.SignTransaction(tx); err != nil {
+			t.Fatal(err)
+		}
+		compare(tx, amount == "500")
+	}
+}
+
+func BenchmarkCommittedCheck(b *testing.B) {
+	bc := NewBlockchain()
+	alice, err := wallet.CreateWallet("alice")
+	if err != nil {
+		b.Fatal(err)
+	}
+	if _, ok := bc.AssignInitialSupply(alice.PublicKey); !ok {
+		b.Fatal("allocation failed")
+	}
+	tx := transaction.NewTransactionFromUnits(alice.PublicKey, alice.PublicKey, "1")
+	tx.Nonce = 1
+	if err := alice.SignTransaction(tx); err != nil {
+		b.Fatal(err)
+	}
+	// Synthetic empty history isolates the cost of copying old blocks, not consensus.
+	for i := 1; i < 10000; i++ {
+		bc.Chain = append(bc.Chain, &Block{Index: int64(i)})
+	}
+	b.Run("copy-history", func(b *testing.B) {
+		for b.Loop() {
+			if !bc.CloneCommitted().AddTransaction(tx) {
+				b.Fatal("rejected")
+			}
+		}
+	})
+	b.Run("committed-index", func(b *testing.B) {
+		for b.Loop() {
+			if !bc.CheckCommittedTransaction(tx) {
+				b.Fatal("rejected")
+			}
+		}
+	})
+}
+
 func TestCheckpointCompactionPreservesBalances(t *testing.T) {
 	bc := NewBlockchain()
 	bc.MaxBlocksInMemory = 2

@@ -4,13 +4,16 @@ set -eu
 ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 NETWORK_ID=teon-bft-four-node
 SERVE_WEB=false
+HYBRID=false
 RATE_LIMIT=600
 umask 077
 case "${1:-}" in
 	--serve) SERVE_WEB=true ;;
-	"") if [ "${TEON_BFT_BENCH:-0}" = 1 ]; then RATE_LIMIT=10000; fi ;;
-	*) echo "Usage: $0 [--serve]" >&2; exit 2 ;;
+	--hybrid) HYBRID=true; NETWORK_ID=teon-pq-test-v1 ;;
+	"") ;;
+	*) echo "Usage: $0 [--serve|--hybrid]" >&2; exit 2 ;;
 esac
+if [ "${TEON_BFT_BENCH:-0}" = 1 ] && [ "$SERVE_WEB" = false ]; then RATE_LIMIT=10000; fi
 
 unset TEON_ADMIN_TOKEN TEON_BLOCKCHAIN_PATH TEON_TX_ARCHIVE_DIR TEON_WALLET_DIR TEON_PEERS_PATH
 
@@ -161,6 +164,7 @@ start_full_node_app() {
 	rpc=$(rpc_port "$index")
 	abci=$(abci_port "$index")
 	node_root="$RUNTIME_DIR/full-node-1"
+	env -i PATH="$PATH" HOME="$RUNTIME_DIR" \
 	TEON_PROJECT_DIR="$node_root" \
 	TEON_DATA_DIR="$node_root/data/teon" \
 	TEON_PORT="$port" \
@@ -239,7 +243,7 @@ check_exchange_api() {
 	base_url=http://127.0.0.1:28081
 
 	network=$(curl --max-time 2 -fsS "$base_url/exchange/v1/network")
-	printf '%s' "$network" | grep '"network_id":"teon-bft-four-node"' >/dev/null
+	printf '%s' "$network" | grep -Fq "\"network_id\":\"$NETWORK_ID\""
 	printf '%s' "$network" | grep '"integration_api_ready":true' >/dev/null
 	printf '%s' "$network" | grep '"exchange_ready":false' >/dev/null
 
@@ -264,7 +268,7 @@ check_exchange_api() {
 
 mkdir -p "$RUNTIME_DIR/wallets"
 treasury_wallet="$RUNTIME_DIR/wallets/Smoke_Treasury.wallet.json"
-"$ROOT_DIR/bin/teonctl" create-wallet --name "Smoke Treasury" --output "$treasury_wallet" > "$RUNTIME_DIR/treasury-create.log"
+"$ROOT_DIR/bin/teonctl" create-wallet --hybrid-test="$HYBRID" --name "Smoke Treasury" --output "$treasury_wallet" > "$RUNTIME_DIR/treasury-create.log"
 treasury_address=$(sed -n 's/.*"public_key": "\([^"]*\)".*/\1/p' "$treasury_wallet")
 if [ -z "$treasury_address" ]; then
 	echo "Could not read treasury address" >&2
@@ -330,20 +334,36 @@ if [ "$SERVE_WEB" = true ]; then
 	exit 0
 fi
 
-printf '1\nSmoke Recipient\n12\n' |
-	env \
-		TEON_SERVER_URL=http://127.0.0.1:28081 \
-		TEON_PROJECT_DIR="$RUNTIME_DIR" \
-		TEON_WALLET_DIR="$RUNTIME_DIR/wallets" \
-		"$ROOT_DIR/bin/teon-client" > "$RUNTIME_DIR/recipient-client.log"
 recipient_wallet="$RUNTIME_DIR/wallets/Smoke_Recipient.wallet.json"
+if [ "$HYBRID" = true ]; then
+	curl --max-time 2 -fsS http://127.0.0.1:28081/api/status |
+		grep -Fq '"hybrid_test_signatures":true'
+	"$ROOT_DIR/bin/teonctl" create-wallet --hybrid-test --name "Smoke Recipient" \
+		--output "$recipient_wallet" > "$RUNTIME_DIR/recipient-client.log"
+	echo "Testing mandatory P-256 + ML-DSA-65 wallet signatures; validator votes remain Ed25519."
+else
+	printf '1\nSmoke Recipient\n12\n' |
+		env \
+			TEON_SERVER_URL=http://127.0.0.1:28081 \
+			TEON_PROJECT_DIR="$RUNTIME_DIR" \
+			TEON_WALLET_DIR="$RUNTIME_DIR/wallets" \
+			"$ROOT_DIR/bin/teon-client" > "$RUNTIME_DIR/recipient-client.log"
+fi
 recipient_address=$(sed -n 's/.*"public_key": "\([^"]*\)".*/\1/p' "$recipient_wallet")
 if [ -z "$recipient_address" ]; then
 	echo "Could not read recipient address" >&2
 	exit 1
 fi
 
-stop_node 4
+stop_process "$(pid_file comet 4)"
+code=$(curl --max-time 4 -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:28084/health/ready)
+if [ "$code" != 503 ]; then
+	echo "Expected 503 while local consensus was offline, got $code" >&2
+	exit 1
+fi
+curl --max-time 2 -fsS http://127.0.0.1:28084/health/live >/dev/null
+echo "Readiness withdrew validator-4 while its HTTP process remained live."
+stop_process "$(pid_file app 4)"
 echo "validator-4 stopped; testing liveness with 3/4 voting power."
 "$ROOT_DIR/bin/teonctl" send \
 	--wallet "$treasury_wallet" \
@@ -426,6 +446,7 @@ sleep 0.25
 start_comet 4
 wait_ready 4
 wait_balance 4 "$recipient_address" "500000000"
+TEON_BFT_CONVERGENCE="$NETWORK_ID" go -C "$ROOT_DIR" test -count=1 -v -run '^TestFiveNodeConvergence$' ./cmd/teonctl
 echo "A full node became the fifth validator through quorum admission and voted without resetting balances."
 
 for index in 1 2 3 4; do

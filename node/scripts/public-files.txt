@@ -40,6 +40,8 @@ node/consensus/cometbft/client.go
 node/consensus/cometbft/envelope.go
 node/consensus/cometbft/validator_policy_test.go
 node/crypto/crypto.go
+node/crypto/hybrid.go
+node/crypto/hybrid_test.go
 node/deploy/caddy/Caddyfile.example
 node/deploy/systemd/teon-consensus.service
 node/deploy/systemd/teon-node.service

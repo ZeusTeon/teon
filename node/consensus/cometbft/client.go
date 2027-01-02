@@ -47,18 +47,21 @@ func (c *Client) SubmitValidatorAdmission(ctx context.Context, admission *valida
 	return c.submit(ctx, Envelope{Version: EnvelopeVersion, Kind: EnvelopeKindValidator, Admission: admission})
 }
 
-func (c *Client) Ready(ctx context.Context) error {
+func (c *Client) CommittedHeight(ctx context.Context, networkID string) (int64, error) {
 	if c == nil || c.rpc == nil {
-		return fmt.Errorf("CometBFT RPC client is not configured")
+		return 0, fmt.Errorf("CometBFT RPC client is not configured")
 	}
 	status, err := c.rpc.Status(ctx)
 	if err != nil {
-		return fmt.Errorf("CometBFT RPC is unavailable: %w", err)
+		return 0, fmt.Errorf("CometBFT RPC is unavailable: %w", err)
+	}
+	if status.NodeInfo.Network != networkID || networkID == "" {
+		return 0, fmt.Errorf("CometBFT network mismatch")
 	}
 	if status.SyncInfo.CatchingUp {
-		return fmt.Errorf("CometBFT node is still catching up")
+		return 0, fmt.Errorf("CometBFT node is still catching up")
 	}
-	return nil
+	return status.SyncInfo.LatestBlockHeight, nil
 }
 
 // ValidatorCount reports the current consensus set size, not online peers.

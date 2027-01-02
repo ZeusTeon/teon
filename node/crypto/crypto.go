@@ -15,8 +15,19 @@ func GenerateKeyPair() (*ecdsa.PrivateKey, error) {
 	return ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 }
 
+// TEON encodes coordinates and signature components in fixed 32-byte fields.
+func validSigningKey(key *ecdsa.PrivateKey) bool {
+	curve := elliptic.P256()
+	return key != nil && key.Curve == curve && key.X != nil && key.Y != nil &&
+		key.D != nil && key.D.Sign() > 0 && key.D.Cmp(curve.Params().N) < 0 &&
+		curve.IsOnCurve(key.X, key.Y)
+}
+
 // SignMessage signs a message with a private key
 func SignMessage(message []byte, privateKey *ecdsa.PrivateKey) (string, error) {
+	if !validSigningKey(privateKey) {
+		return "", fmt.Errorf("invalid P-256 signing key")
+	}
 	hash := sha256.Sum256(message)
 	r, s, err := ecdsa.Sign(rand.Reader, privateKey, hash[:])
 	if err != nil {

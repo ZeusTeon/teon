@@ -48,6 +48,7 @@ priv_validator_state.json
 # Wallets and encrypted browser exports
 *.wallet
 *.wallet.json
+wallet.tmp-*
 *.teon-vault.json
 *.vault.json
 wallets/

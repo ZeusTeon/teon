@@ -59,7 +59,7 @@ type Server struct {
 type ConsensusClient interface {
 	SubmitTransaction(context.Context, *transaction.Transaction) (string, error)
 	SubmitGenesisClaim(context.Context, *transaction.Transaction) (string, error)
-	Ready(context.Context) error
+	CommittedHeight(context.Context, string) (int64, error)
 }
 
 // NewServer создает новый сервер
@@ -158,30 +158,60 @@ func (s *Server) HandleLive(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(Response{Success: true, Message: "alive"})
 }
 
+// Check the local consensus engine, not the age of the tip: an idle network
+// may legitimately produce no blocks. This is not a quorum liveness proof.
+func (s *Server) consensusReadiness(ctx context.Context) string {
+	if s.ConsensusClient == nil {
+		if s.ConsensusMode == config.ConsensusModeCometBFT {
+			return "consensus client unavailable"
+		}
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	// ABCI commit and the RPC height update may straddle a sample.
+	for attempt := 0; attempt < 2; attempt++ {
+		before := s.Blockchain.GetLatestIndex()
+		height, err := s.ConsensusClient.CommittedHeight(ctx, s.Blockchain.NetworkID)
+		if err != nil {
+			return "consensus unavailable, syncing or on a different network"
+		}
+		if height >= before && height <= s.Blockchain.GetLatestIndex() {
+			return ""
+		}
+		if attempt == 0 {
+			select {
+			case <-ctx.Done():
+				return "consensus check timed out"
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+	}
+	return "consensus and application heights differ"
+}
+
 // HandleReady returns readiness details for load balancers and monitoring.
 func (s *Server) HandleReady(w http.ResponseWriter, r *http.Request) {
 	isValid := s.Blockchain.IsOperational()
-	consensusReady := true
-	consensusError := ""
-	if isValid && s.ConsensusClient != nil {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-		if err := s.ConsensusClient.Ready(ctx); err != nil {
-			consensusReady = false
-			consensusError = err.Error()
-		}
+	consensusError := "invalid application state"
+	if isValid {
+		consensusError = s.consensusReadiness(r.Context())
 	}
+	consensusReady := consensusError == ""
 	isReady := isValid && consensusReady
 	status := http.StatusOK
+	message := "ready"
 	if !isReady {
 		status = http.StatusServiceUnavailable
+		message = "not ready"
 	}
 
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(Response{
 		Success: isReady,
-		Message: "ready",
+		Message: message,
 		Data: map[string]interface{}{
 			"network_id":      s.Blockchain.NetworkID,
 			"height":          s.Blockchain.GetLatestIndex(),
@@ -195,7 +225,7 @@ func (s *Server) HandleReady(w http.ResponseWriter, r *http.Request) {
 // HandleGetBalance возвращает баланс адреса
 func (s *Server) HandleGetBalance(w http.ResponseWriter, r *http.Request) {
 	address := r.URL.Query().Get("address")
-	if !transaction.IsAddress(address) {
+	if !transaction.IsAddressForNetwork(s.Blockchain.NetworkID, address) {
 		writeError(w, "valid address parameter required", http.StatusBadRequest)
 		return
 	}
@@ -219,7 +249,7 @@ func (s *Server) HandleGetBalance(w http.ResponseWriter, r *http.Request) {
 // HandleGetNonce returns the next nonce for an address.
 func (s *Server) HandleGetNonce(w http.ResponseWriter, r *http.Request) {
 	address := r.URL.Query().Get("address")
-	if !transaction.IsAddress(address) {
+	if !transaction.IsAddressForNetwork(s.Blockchain.NetworkID, address) {
 		writeError(w, "valid address parameter required", http.StatusBadRequest)
 		return
 	}
@@ -465,7 +495,7 @@ func (s *Server) HandleGetToken(w http.ResponseWriter, r *http.Request) {
 func (s *Server) HandleGetTokenBalance(w http.ResponseWriter, r *http.Request) {
 	tokenID := r.URL.Query().Get("token_id")
 	address := r.URL.Query().Get("address")
-	if !transaction.IsTokenID(tokenID) || !transaction.IsAddress(address) {
+	if !transaction.IsTokenID(tokenID) || !transaction.IsAddressForNetwork(s.Blockchain.NetworkID, address) {
 		writeError(w, "valid token_id and address parameters required", http.StatusBadRequest)
 		return
 	}
@@ -500,7 +530,7 @@ func (s *Server) HandleMineBlock(w http.ResponseWriter, r *http.Request) {
 	}
 
 	minerAddress := r.URL.Query().Get("minerAddress")
-	if !transaction.IsAddress(minerAddress) {
+	if !transaction.IsAddressForNetwork(s.Blockchain.NetworkID, minerAddress) {
 		writeError(w, "valid minerAddress parameter required", http.StatusBadRequest)
 		return
 	}
@@ -780,7 +810,7 @@ func (s *Server) HandleGetBlockchain(w http.ResponseWriter, r *http.Request) {
 // HandleGetTransactionHistory возвращает историю транзакций
 func (s *Server) HandleGetTransactionHistory(w http.ResponseWriter, r *http.Request) {
 	address := r.URL.Query().Get("address")
-	if !transaction.IsAddress(address) {
+	if !transaction.IsAddressForNetwork(s.Blockchain.NetworkID, address) {
 		writeError(w, "valid address parameter required", http.StatusBadRequest)
 		return
 	}
@@ -810,7 +840,7 @@ func (s *Server) HandleGetTransactionHistory(w http.ResponseWriter, r *http.Requ
 // HandleGetTransactionReceipts returns exchange-friendly history with block metadata.
 func (s *Server) HandleGetTransactionReceipts(w http.ResponseWriter, r *http.Request) {
 	address := r.URL.Query().Get("address")
-	if !transaction.IsAddress(address) {
+	if !transaction.IsAddressForNetwork(s.Blockchain.NetworkID, address) {
 		writeError(w, "valid address parameter required", http.StatusBadRequest)
 		return
 	}
@@ -839,6 +869,10 @@ func (s *Server) HandleGetTransactionReceipts(w http.ResponseWriter, r *http.Req
 
 // HandleCreateWallet создает новый кошелек
 func (s *Server) HandleCreateWallet(w http.ResponseWriter, r *http.Request) {
+	if s.Blockchain.NetworkID == transaction.HybridTestNetwork {
+		writeError(w, "use teonctl create-wallet --hybrid-test offline", http.StatusForbidden)
+		return
+	}
 	if !s.requireAdminAuth(w, r) {
 		return
 	}
@@ -994,6 +1028,8 @@ func (s *Server) HandleGetStatus(w http.ResponseWriter, r *http.Request) {
 			"status":                     "running",
 			"production_mode":            config.ProductionMode(),
 			"network_id":                 s.Blockchain.NetworkID,
+			"hybrid_test_signatures":     s.Blockchain.NetworkID == transaction.HybridTestNetwork,
+			"post_quantum_consensus":     false,
 			"consensus_mode":             s.consensusModeLabel(),
 			"validator_count":            validatorCount,
 			"exchange_ready":             false,
@@ -1532,16 +1568,19 @@ func (s *Server) Start() {
 	defer stop()
 	s.startBlockProducer(ctx)
 
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		<-ctx.Done()
-		fmt.Println("\nShutdown signal received, saving blockchain and peers...")
-		s.saveBlockchain()
-		s.savePeers()
-
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := httpServer.Shutdown(shutdownCtx); err != nil {
 			fmt.Printf("Warning: server shutdown failed: %v\n", err)
+		}
+		// In CometBFT mode ABCI Commit is the sole writer of the chain file.
+		if s.ConsensusClient == nil {
+			s.saveBlockchain()
+			s.savePeers()
 		}
 	}()
 
@@ -1549,5 +1588,6 @@ func (s *Server) Start() {
 	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
+	<-stopped
 	fmt.Println("Server stopped")
 }

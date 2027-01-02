@@ -359,7 +359,7 @@ func GenerateFullNode(options FullNodeOptions) (*FullNodeManifest, error) {
 	if len(genesis.Validators) < MinimumProductionValidators {
 		var policy validatorpolicy.Genesis
 		if json.Unmarshal(genesis.AppState, &policy) != nil || !policy.Bootstrap || policy.Version != validatorpolicy.Version ||
-			!transaction.IsAddress(policy.TreasuryAddress) || len(genesis.Validators) < 2 {
+			!transaction.IsAddressForNetwork(genesis.ChainID, policy.TreasuryAddress) || len(genesis.Validators) < 2 {
 			return nil, fmt.Errorf("trusted production genesis requires at least %d validators or an explicit two-validator bootstrap policy", MinimumProductionValidators)
 		}
 	}
@@ -441,7 +441,7 @@ func validateOptions(options Options) (string, []string, error) {
 	if len(options.Hosts) < minimum || len(options.Hosts) > validatorpolicy.MaxValidators {
 		return "", nil, fmt.Errorf("network requires %d to %d validators", minimum, validatorpolicy.MaxValidators)
 	}
-	if (options.TreasuryAddress != "" || options.Bootstrap) && !transaction.IsAddress(options.TreasuryAddress) {
+	if (options.TreasuryAddress != "" || options.Bootstrap) && !transaction.IsAddressForNetwork(options.NetworkID, options.TreasuryAddress) {
 		return "", nil, fmt.Errorf("valid reserved treasury address required")
 	}
 	outputDir, err := newOutputDir(options.OutputDir)

@@ -1,7 +1,7 @@
 .PHONY: help install-deps init-dirs build build-server build-client build-trade-gateway test test-race test-bft-four-node web-test fmt lint run-server run-client run-trade-gateway up down status run-server-dev run-client-dev release-check release release-current release-skip-tests clean docker-build docker-run-server
 
 NODE_DIR := node
-.PHONY: testnet benchmark source-release
+.PHONY: testnet benchmark source-release test-hybrid
 
 help:
 	@echo "TEON workspace"
@@ -14,6 +14,7 @@ help:
 	@echo "  make test            - Run TEON node tests"
 	@echo "  make test-race       - Run TEON node tests with the Go race detector"
 	@echo "  make test-bft-four-node - Run the local four-validator failover test"
+	@echo "  make test-hybrid      - Test P-256 + ML-DSA-65 wallets on an isolated local chain"
 	@echo "  make testnet         - Start a disposable local four-validator network (Ctrl+C to stop)"
 	@echo "  make benchmark       - Measure finalized local transfers and stop"
 	@echo "  make source-release VERSION=... - Package reviewed public source files"
@@ -65,7 +66,7 @@ test-race:
 test-bft-four-node:
 	$(MAKE) -C $(NODE_DIR) test-bft-four-node
 
-testnet benchmark:
+testnet benchmark test-hybrid:
 	$(MAKE) -C $(NODE_DIR) $@
 
 source-release:

@@ -30,6 +30,35 @@ func TestCreateWalletFileRefusesOverwrite(t *testing.T) {
 	}
 }
 
+func TestClaimRejectsRedirectWithAdminHeader(t *testing.T) {
+	treasury, _, err := createWalletFile("local", filepath.Join(t.TempDir(), "local.wallet.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	posted := false
+	client := &http.Client{Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "node.example" {
+			t.Fatal("request followed a redirect")
+		}
+		res := &http.Response{StatusCode: 200, Header: make(http.Header), Request: r}
+		switch r.URL.Path {
+		case "/api/status":
+			res.Body = io.NopCloser(strings.NewReader(`{"success":true,"data":{"network_id":"teon-testnet","initial_supply_available":true}}`))
+		case "/api/genesis/claim":
+			posted = true
+			res.StatusCode = http.StatusTemporaryRedirect
+			res.Header.Set("Location", "https://other.example/claim")
+			res.Body = http.NoBody
+		default:
+			t.Fatal("unexpected endpoint")
+		}
+		return res, nil
+	})}
+	if err := claimInitialSupply(t.Context(), client, "https://node.example", "test-token", treasury); err == nil || !posted {
+		t.Fatal("expected a rejected redirect on claim")
+	}
+}
+
 func TestClaimInitialSupplySignsProofAndWaitsForBalance(t *testing.T) {
 	treasury, _, err := createWalletFile(
 		"Treasury",
@@ -145,7 +174,8 @@ func TestSendNativeTransferSignsBroadcastAndWaitsForFinality(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var broadcastID string
+	var sent exchangeapi.BroadcastTransaction
+	native := exchangeapi.Asset{ID: exchangeapi.NativeAssetID}
 	httpClient := &http.Client{Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
 		status := http.StatusOK
 		var body string
@@ -153,11 +183,15 @@ func TestSendNativeTransferSignsBroadcastAndWaitsForFinality(t *testing.T) {
 		case r.URL.Path == "/exchange/v1/network":
 			body = encodeTestResponse(t, exchangeapi.NetworkResponse{
 				NetworkID:           "teon-testnet",
+				NativeAsset:         native,
+				TransferFeeUnits:    "0",
 				NodeReady:           true,
 				IntegrationAPIReady: true,
 			})
 		case strings.HasPrefix(r.URL.Path, "/exchange/v1/accounts/"):
 			body = encodeTestResponse(t, exchangeapi.AccountResponse{
+				NetworkID:             "teon-testnet",
+				Asset:                 native,
 				Address:               source.PublicKey,
 				AvailableBalanceUnits: "50000000000",
 				NextNonce:             7,
@@ -187,12 +221,18 @@ func TestSendNativeTransferSignsBroadcastAndWaitsForFinality(t *testing.T) {
 				tx.AmountUnits != "1250000000" || tx.Nonce != 7 || tx.Memo != "order:42" || !tx.IsValid() {
 				t.Fatalf("invalid signed transfer: %+v", tx)
 			}
-			broadcastID = tx.ID
-			body = encodeTestResponse(t, exchangeapi.BroadcastResponse{TransactionID: tx.ID})
+			sent = request.Transaction
+			body = encodeTestResponse(t, exchangeapi.BroadcastResponse{NetworkID: sent.NetworkID, TransactionID: tx.ID})
 		case strings.HasPrefix(r.URL.Path, "/exchange/v1/transactions/"):
+			height := int64(4)
 			body = encodeTestResponse(t, exchangeapi.TransactionResponse{
-				Final:       broadcastID != "",
-				Transaction: exchangeapi.LedgerTransaction{ID: broadcastID},
+				NetworkID: sent.NetworkID, Confirmed: true, Final: true,
+				Confirmations: 1, ChainHeight: height, BlockHeight: &height,
+				Transaction: exchangeapi.LedgerTransaction{
+					ID: sent.ID, NetworkID: sent.NetworkID, From: sent.From, To: sent.To,
+					AmountUnits: sent.AmountUnits, FeeUnits: sent.FeeUnits, Timestamp: sent.Timestamp,
+					Nonce: sent.Nonce, Memo: sent.Memo, Signature: sent.Signature,
+				},
 			})
 		default:
 			status = http.StatusNotFound
@@ -216,7 +256,35 @@ func TestSendNativeTransferSignsBroadcastAndWaitsForFinality(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id == "" || id != broadcastID {
-		t.Fatalf("transaction id = %q, broadcast = %q", id, broadcastID)
+	if id == "" || id != sent.ID {
+		t.Fatalf("transaction id = %q, broadcast = %q", id, sent.ID)
+	}
+}
+
+func TestInconsistentFinalReceipt(t *testing.T) {
+	tx := &transaction.Transaction{ID: "id", NetworkID: "teon-testnet", From: "alice", To: "bob", AmountUnits: "2", Timestamp: 1, Nonce: 3, Signature: "sig"}
+	height := int64(4)
+	ok := exchangeapi.TransactionResponse{
+		NetworkID: tx.NetworkID, Confirmed: true, Final: true, Confirmations: 1, ChainHeight: height, BlockHeight: &height,
+		Transaction: exchangeapi.LedgerTransaction{ID: tx.ID, NetworkID: tx.NetworkID, From: tx.From, To: tx.To,
+			AmountUnits: "2", FeeUnits: "0", Timestamp: "1", Nonce: 3, Signature: "sig"},
+	}
+	if !matchesFinalTransfer(tx, ok) {
+		t.Fatal("valid receipt rejected")
+	}
+	for _, change := range []func(*exchangeapi.TransactionResponse){
+		func(r *exchangeapi.TransactionResponse) { r.NetworkID = "other" },
+		func(r *exchangeapi.TransactionResponse) { r.Confirmed = false },
+		func(r *exchangeapi.TransactionResponse) { r.BlockHeight = nil },
+		func(r *exchangeapi.TransactionResponse) { r.RequiredConfirmations = 2 },
+		func(r *exchangeapi.TransactionResponse) { r.Transaction.To = "charlie" },
+		func(r *exchangeapi.TransactionResponse) { r.Transaction.AmountUnits = "1" },
+		func(r *exchangeapi.TransactionResponse) { r.Transaction.Signature = "" },
+	} {
+		bad := ok
+		change(&bad)
+		if matchesFinalTransfer(tx, bad) {
+			t.Fatal("inconsistent receipt accepted")
+		}
 	}
 }

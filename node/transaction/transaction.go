@@ -24,6 +24,9 @@ const MaxMemoLength = 64
 const MaxUnitsDigits = 78
 const MaxJSONSafeNonce int64 = 9007199254740991
 
+// HybridTestNetwork is a separate, disposable chain. Never activate by local config on mainnet.
+const HybridTestNetwork = "teon-pq-test-v1"
+
 var ErrInvalidAmount = errors.New("invalid transaction amount")
 
 // Transaction represents a transaction
@@ -189,8 +192,25 @@ func (t *Transaction) CalculateTokenID() string {
 
 // SignTransaction signs a transaction
 func (t *Transaction) SignTransaction(privateKey *ecdsa.PrivateKey) error {
+	return t.sign(privateKey, "")
+}
+
+func (t *Transaction) SignHybridTransaction(privateKey *ecdsa.PrivateKey, seed string) error {
+	if seed == "" {
+		t.Signature = ""
+		return errors.New("ML-DSA seed required")
+	}
+	return t.sign(privateKey, seed)
+}
+
+func (t *Transaction) sign(privateKey *ecdsa.PrivateKey, seed string) error {
+	t.Signature = ""
 	if t.NetworkID == "" {
 		t.NetworkID = DefaultNetworkID()
+	}
+	if privateKey == nil || (t.NetworkID == HybridTestNetwork) != (seed != "") ||
+		!IsAddressForNetwork(t.NetworkID, t.To) {
+		return errors.New("key type or recipient incompatible with network")
 	}
 	if !t.NormalizeAmounts() {
 		return ErrInvalidAmount
@@ -201,13 +221,17 @@ func (t *Transaction) SignTransaction(privateKey *ecdsa.PrivateKey) error {
 		t.TokenID = t.CalculateTokenID()
 	}
 	t.ID = t.CalculateHash()
-	message := []byte(t.ID)
-	sig, err := crypto.SignMessage(message, privateKey)
-	if err != nil {
+	if seed != "" {
+		sig, err := crypto.SignHybrid(t.From, t.ID, privateKey, seed)
+		t.Signature = sig
 		return err
 	}
+	if t.From != crypto.GetPublicKeyString(&privateKey.PublicKey) {
+		return errors.New("private key does not match sender")
+	}
+	sig, err := crypto.SignMessage([]byte(t.ID), privateKey)
 	t.Signature = sig
-	return nil
+	return err
 }
 
 // IsValid checks if transaction is valid
@@ -276,8 +300,12 @@ func (t *Transaction) IsValid() bool {
 	if t.From == "SYSTEM" {
 		return t.Nonce == 0 && t.Signature == "SYSTEM"
 	}
-	if t.Nonce <= 0 || t.Timestamp <= 0 || !IsAddress(t.From) || !IsAddress(t.To) {
+	if t.Nonce <= 0 || t.Timestamp <= 0 ||
+		!IsAddressForNetwork(t.NetworkID, t.From) || !IsAddressForNetwork(t.NetworkID, t.To) {
 		return false
+	}
+	if t.NetworkID == HybridTestNetwork {
+		return crypto.VerifyHybrid(t.From, t.ID, t.Signature)
 	}
 	if !isLowerHex(t.Signature, 128) {
 		return false
@@ -569,6 +597,14 @@ func DefaultNetworkID() string {
 		return id
 	}
 	return "teon-mainnet"
+}
+
+// IsAddressForNetwork selects the account scheme by signed chain ID, never by the supplied signature.
+func IsAddressForNetwork(networkID, address string) bool {
+	if networkID == HybridTestNetwork {
+		return crypto.IsHybridAddress(address)
+	}
+	return IsAddress(address)
 }
 
 // IsAddress validates the canonical uncompressed P-256 TEON address format.
